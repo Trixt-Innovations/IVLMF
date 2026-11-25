@@ -19,7 +19,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import GroupShuffleSplit
 
-from scripts.clean_ivlmf_dataset import clean_dataset
+from clean_ivlmf_dataset import clean_dataset
 
 
 def train_sklearn_models(
