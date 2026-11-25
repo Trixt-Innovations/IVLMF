@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -31,16 +31,22 @@ class ValveHealthMLP(nn.Module):
 
 
 def prepare_tensors(
-    df: pd.DataFrame, numeric_cols: List[str], cat_cols: List[str]
+    df: pd.DataFrame,
+    numeric_cols: List[str],
+    cat_cols: List[str],
+    cat_vocab: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[np.ndarray, Dict[str, List[str]]]:
-    num_part = df[numeric_cols].astype(np.float32)
-    cat_vocab: Dict[str, List[str]] = {}
+    num_part = df[numeric_cols].astype(np.float32).reset_index(drop=True)
+    if cat_vocab is None:
+        cat_vocab = {}
     encoded_frames: List[pd.DataFrame] = [num_part]
 
     for col in cat_cols:
-        cats = sorted(df[col].fillna("UNKNOWN").astype(str).unique().tolist())
-        cat_vocab[col] = cats
-        cat_series = pd.Categorical(df[col].fillna("UNKNOWN").astype(str), categories=cats)
+        values = df[col].fillna("UNKNOWN").astype(str)
+        if col not in cat_vocab:
+            cat_vocab[col] = sorted(values.unique().tolist())
+        cats = cat_vocab[col]
+        cat_series = pd.Categorical(values, categories=cats)
         dummies = pd.get_dummies(cat_series, prefix=col, dtype=np.float32)
         encoded_frames.append(dummies)
 
@@ -96,7 +102,7 @@ def train_and_export_nano(
     test_df[numeric_cols] = test_df[numeric_cols].fillna(medians)
 
     X_train_raw, cat_vocab = prepare_tensors(train_df, numeric_cols, cat_cols)
-    X_test_raw, _ = prepare_tensors(test_df, numeric_cols, cat_cols)
+    X_test_raw, _ = prepare_tensors(test_df, numeric_cols, cat_cols, cat_vocab)
 
     # Standardize only the leading numeric block; keep one-hot columns unscaled
     n_num = len(numeric_cols)
