@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *),
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"])) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"])) *),
+    &:where(:root:not(:has(> head > meta[name="color-scheme"][content="light"]))) {
+      @slot;
+    }
+  }
+}
+
+:root {
+  --brand-accent-light: #dc3545;
+  --brand-accent-dark: #f87171;
+  --accent-color: var(--brand-accent-light);
+
+  @media (prefers-color-scheme: dark) {
+    --accent-color: var(--brand-accent-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --accent-color: light-dark(var(--brand-accent-light), var(--brand-accent-dark));
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--accent-color);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+/* Native modal dialog scroll & backdrop rules */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(9, 9, 11, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+/* Ambient floating & morphing gradient blobs from Trixt AppShell */
+@keyframes morph-float-1 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 60% 40% 30% 70% / 60% 30% 70% 40%;
+  }
+  50% {
+    transform: translate3d(48px, 32px, 0) scale(1.08);
+    border-radius: 35% 65% 65% 35% / 45% 55% 45% 55%;
+  }
+}
+
+@keyframes morph-float-2 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 45% 55% 60% 40% / 55% 45% 55% 45%;
+  }
+  50% {
+    transform: translate3d(-40px, 36px, 0) scale(1.06);
+    border-radius: 65% 35% 40% 60% / 35% 65% 40% 60%;
+  }
+}
+
+@keyframes morph-float-3 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 50% 50% 40% 60% / 40% 60% 50% 50%;
+  }
+  50% {
+    transform: translate3d(28px, -34px, 0) scale(1.07);
+    border-radius: 40% 60% 55% 45% / 60% 40% 45% 55%;
+  }
+}
+
+@keyframes morph-float-4 {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 55% 45% 50% 50% / 50% 50% 45% 55%;
+  }
+  50% {
+    transform: translate3d(34px, -24px, 0) scale(1.05);
+    border-radius: 40% 60% 45% 55% / 55% 45% 60% 40%;
+  }
+}
+
+.animate-morph-float-1 {
+  animation: morph-float-1 18s ease-in-out infinite;
+}
+
+.animate-morph-float-2 {
+  animation: morph-float-2 22s ease-in-out infinite;
+}
+
+.animate-morph-float-3 {
+  animation: morph-float-3 20s ease-in-out infinite;
+}
+
+.animate-morph-float-4 {
+  animation: morph-float-4 24s ease-in-out infinite;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* CSS-driven theme toggle icon visibility (no JS flash) */
+.theme-show-when-dark {
+  display: none;
+}
+.theme-show-when-light {
+  display: inline-flex;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  .theme-show-when-dark {
+    display: inline-flex;
+  }
+  .theme-show-when-light {
+    display: none;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    .theme-show-when-dark {
+      display: inline-flex;
+    }
+    .theme-show-when-light {
+      display: none;
+    }
+  }
+}
+
