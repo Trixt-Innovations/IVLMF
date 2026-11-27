@@ -94,20 +94,22 @@ dialog::backdrop {
   }
 }
 
-.animate-morph-float-1 {
-  animation: morph-float-1 18s ease-in-out infinite;
-}
+@media (prefers-reduced-motion: no-preference) {
+  .animate-morph-float-1 {
+    animation: morph-float-1 18s ease-in-out infinite;
+  }
 
-.animate-morph-float-2 {
-  animation: morph-float-2 22s ease-in-out infinite;
-}
+  .animate-morph-float-2 {
+    animation: morph-float-2 22s ease-in-out infinite;
+  }
 
-.animate-morph-float-3 {
-  animation: morph-float-3 20s ease-in-out infinite;
-}
+  .animate-morph-float-3 {
+    animation: morph-float-3 20s ease-in-out infinite;
+  }
 
-.animate-morph-float-4 {
-  animation: morph-float-4 24s ease-in-out infinite;
+  .animate-morph-float-4 {
+    animation: morph-float-4 24s ease-in-out infinite;
+  }
 }
 
 .pb-safe {
