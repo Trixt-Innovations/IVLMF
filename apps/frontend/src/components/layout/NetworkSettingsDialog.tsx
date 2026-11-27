@@ -1,6 +1,6 @@
+import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { X, Wifi, Cloud, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   fetchJetsonHealth,
@@ -130,8 +130,7 @@ export function NetworkSettingsDialog({ open, onClose, onSaved }: NetworkSetting
 
         <div className="space-y-3 text-sm">
           <label className="block space-y-1">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              <Wifi className="w-3.5 h-3.5 text-[#DC3545]" />
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
               Jetson Nano Local Wi-Fi URL
             </span>
             <input
@@ -150,8 +149,7 @@ export function NetworkSettingsDialog({ open, onClose, onSaved }: NetworkSetting
           </label>
 
           <label className="block space-y-1">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              <Cloud className="w-3.5 h-3.5 text-sky-500" />
+            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
               Cloud Sync Endpoint URL
             </span>
             <input
@@ -204,7 +202,6 @@ export function NetworkSettingsDialog({ open, onClose, onSaved }: NetworkSetting
             disabled={testing}
             onClick={() => void handleTestJetson()}
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
             {testing ? 'Pinging Jetson...' : 'Test Jetson Link'}
           </Button>
           <div className="flex items-center gap-2">
