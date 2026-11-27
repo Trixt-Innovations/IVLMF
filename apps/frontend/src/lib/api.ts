@@ -1,12 +1,17 @@
 import { cachePassportDetail } from '@/lib/tablet-db';
 import type {
+  BackfillPredictionResponse,
+  BenchTestPayload,
   HealthResponse,
+  InferenceResultOut,
+  PassportCreatePayload,
   PassportDetailResponse,
   SyncAckRequest,
   SyncExportBundle,
   SyncImportRequest,
   SyncStatusResponse,
   ValveListItem,
+  VisitPredictionResponse,
 } from '@/lib/types';
 
 export interface NetworkEndpointsConfig {
@@ -131,6 +136,60 @@ export async function sendSyncAckToJetson(payload: SyncAckRequest): Promise<void
 
 export async function sendCloudImportToJetson(payload: SyncImportRequest): Promise<void> {
   await jetsonFetch('/api/sync/import', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createPassportOnJetson(
+  payload: PassportCreatePayload,
+): Promise<PassportDetailResponse> {
+  const detail = await jetsonFetch<PassportDetailResponse>('/api/passports', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  await cachePassportDetail(detail);
+  return detail;
+}
+
+export async function submitBenchTestOnJetson(
+  identifier: string,
+  payload: BenchTestPayload,
+): Promise<VisitPredictionResponse> {
+  return jetsonFetch<VisitPredictionResponse>(
+    `/api/passports/${encodeURIComponent(identifier)}/tests`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 10000,
+    },
+  );
+}
+
+export async function backfillHistoryOnJetson(
+  identifier: string,
+  records: BenchTestPayload[],
+  dataOrigin: 'REAL' | 'MANUAL' | 'SIMULATED' = 'MANUAL',
+): Promise<BackfillPredictionResponse> {
+  return jetsonFetch<BackfillPredictionResponse>(
+    `/api/passports/${encodeURIComponent(identifier)}/backfill`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ records, data_origin: dataOrigin }),
+      timeoutMs: 15000,
+    },
+  );
+}
+
+export async function previewStatelessInference(
+  payload: BenchTestPayload & {
+    set_pressure: number;
+    valve_size?: string | null;
+    manufacturer?: string | null;
+    visit_number?: number;
+  },
+): Promise<InferenceResultOut> {
+  return jetsonFetch<InferenceResultOut>('/api/predict/preview', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
