@@ -5,12 +5,14 @@ import { BenchTestForm } from '@/components/passports/BenchTestForm';
 import { CreatePassportDialog } from '@/components/passports/CreatePassportDialog';
 import { HistoricalBackfillForm } from '@/components/passports/HistoricalBackfillForm';
 import { QrScannerDialog } from '@/components/passports/QrScannerDialog';
+import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
 import { Button } from '@/components/ui/button';
 import {
   backfillHistoryOnJetson,
   fetchValves,
   lookupPassportOnJetson,
   submitBenchTestOnJetson,
+  updateRecommendationDecisionOnJetson,
 } from '@/lib/api';
 import { lookupOfflinePassport } from '@/lib/tablet-db';
 import type {
@@ -31,18 +33,20 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
   const [searchParams, setSearchParams] = useSearchParams();
   const searchInputId = useId();
   const tableCaptionId = useId();
+  const recCommentId = useId();
 
   const [query, setQuery] = useState(() => searchParams.get('code') ?? '');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [decisionComment, setDecisionComment] = useState('');
 
   const [activePassport, setActivePassport] = useState<PassportDetailResponse | null>(null);
+  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(null);
   const [offlineSource, setOfflineSource] = useState(false);
   const [directoryValves, setDirectoryValves] = useState<ValveListItem[]>([]);
 
-  // Empty-passport branching state ('choose' | 'backfill' | 'new-test')
   const [emptyFlowMode, setEmptyFlowMode] = useState<'choose' | 'backfill' | 'new-test'>('choose');
-  // Follow-up new-test drawer state when passport already has history
   const [showFollowUpForm, setShowFollowUpForm] = useState(false);
 
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -56,6 +60,10 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
       try {
         const detail = await lookupPassportOnJetson(clean);
         setActivePassport(detail);
+        setSelectedVisitId(
+          detail.visits.length > 0 ? detail.visits[detail.visits.length - 1].visit_id : null,
+        );
+        setDecisionComment(detail.recommendations[0]?.decision_comments ?? '');
         setOfflineSource(false);
         setEmptyFlowMode('choose');
         setShowFollowUpForm(false);
@@ -64,6 +72,12 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
         const cached = await lookupOfflinePassport(clean);
         if (cached) {
           setActivePassport(cached.detail);
+          setSelectedVisitId(
+            cached.detail.visits.length > 0
+              ? cached.detail.visits[cached.detail.visits.length - 1].visit_id
+              : null,
+          );
+          setDecisionComment(cached.detail.recommendations[0]?.decision_comments ?? '');
           setOfflineSource(true);
           setEmptyFlowMode('choose');
           setShowFollowUpForm(false);
@@ -78,7 +92,6 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
     [setSearchParams],
   );
 
-  // Auto-load ?code=... when arriving from Dashboard or deep link
   useEffect(() => {
     const initialCode = searchParams.get('code');
     if (initialCode && !activePassport) {
@@ -86,7 +99,6 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
     }
   }, [searchParams, activePassport, loadPassport]);
 
-  // Load compact valve directory when no passport is open and Jetson is reachable
   useEffect(() => {
     if (activePassport || !jetsonReachable) return;
     let active = true;
@@ -107,6 +119,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
 
   const handleClosePassport = () => {
     setActivePassport(null);
+    setSelectedVisitId(null);
     setOfflineSource(false);
     setSearchParams({});
   };
@@ -147,6 +160,29 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
     }
   };
 
+  const handleRecommendationDecision = async (
+    recommendationId: string,
+    decisionStatus: 'APPROVED' | 'DEFERRED' | 'REJECTED',
+  ) => {
+    if (!activePassport) return;
+    setDecidingId(recommendationId);
+    try {
+      await updateRecommendationDecisionOnJetson(
+        recommendationId,
+        decisionStatus,
+        decisionComment,
+      );
+      toast.success(`Recommendation ${decisionStatus.toLowerCase()}`);
+      const identifier =
+        activePassport.passport.passport_number ?? activePassport.passport.passport_id;
+      await loadPassport(identifier);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update decision');
+    } finally {
+      setDecidingId(null);
+    }
+  };
+
   const latestConditionPred = activePassport
     ? pickLatestPrediction(activePassport.predictions, 'condition_assessment')
     : undefined;
@@ -157,6 +193,25 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
     ? pickLatestPrediction(activePassport.predictions, 'anomaly_detection')
     : undefined;
   const latestRec = activePassport?.recommendations[0];
+
+  // Resolve visit shown in the 3D Cross-Section Digital Twin (selected row or latest visit)
+  const inspectedVisit =
+    activePassport?.visits.find((v) => v.visit_id === selectedVisitId) ??
+    (activePassport && activePassport.visits.length > 0
+      ? activePassport.visits[activePassport.visits.length - 1]
+      : undefined);
+
+  const inspectedBench = inspectedVisit?.bench_test;
+  const matchingPredFeatures = activePassport?.predictions.find(
+    (p) =>
+      p.input_data_reference &&
+      (p.input_data_reference as { visit_id?: string }).visit_id === inspectedVisit?.visit_id,
+  )?.input_data_reference as { features?: Record<string, unknown> } | undefined;
+
+  const inServiceCreep =
+    typeof matchingPredFeatures?.features?.in_service_height_creep_mm === 'number'
+      ? matchingPredFeatures.features.in_service_height_creep_mm
+      : null;
 
   return (
     <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
@@ -184,10 +239,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
               action="/passports"
               className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-3"
             >
-              <label
-                htmlFor={searchInputId}
-                className="block text-xs font-medium text-zinc-500"
-              >
+              <label htmlFor={searchInputId} className="block text-xs font-medium text-zinc-500">
                 Passport ID, QR URI, or Valve Tag
               </label>
               <div className="flex flex-wrap gap-3">
@@ -291,10 +343,9 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
             </div>
           </div>
 
-          {/* CASE 1: Passport Has History -> Show Predictions + Optional Follow-up Test + Timeline */}
           {activePassport.has_history ? (
             <>
-              {/* Follow-up Bench Test Drawer */}
+              {/* Follow-up Bench Test Form */}
               {showFollowUpForm && (
                 <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
                   <h3 className="text-sm font-semibold">
@@ -308,6 +359,23 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                   />
                 </div>
               )}
+
+              {/* 3D Cross-Section Digital Twin with Spring & Nozzle Leader Pointers */}
+              <ValveCrossSectionTwin
+                telemetry={{
+                  valveTag: activePassport.valve.valve_tag,
+                  setPressure:
+                    inspectedBench?.required_set_pressure ?? activePassport.valve.set_pressure,
+                  pop1: inspectedBench?.pop_1_pressure ?? null,
+                  pop2: inspectedBench?.pop_2_pressure ?? null,
+                  reseatPressure: inspectedBench?.reseat_pressure ?? null,
+                  hgt1: inspectedBench?.height_1_mm ?? null,
+                  hgt2: inspectedBench?.height_2_mm ?? null,
+                  inServiceCreepMm: inServiceCreep,
+                  healthScore: activePassport.twin_state?.health_score ?? null,
+                  predictedCondition: latestConditionPred?.predicted_class ?? null,
+                }}
+              />
 
               {/* AI Predictions Summary */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -362,27 +430,96 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                 </div>
               </div>
 
-              {/* Latest Recommendation Banner (concise) */}
+              {/* Recommendation & Engineer Sign-Off Controls */}
               {latestRec && (
-                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold">
-                      {latestRec.recommended_action?.replaceAll('_', ' ')}
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-sm font-semibold">
+                        {latestRec.recommended_action?.replaceAll('_', ' ')}
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
+                        {latestRec.decision_status}
+                      </span>
+                    </div>
                     <span className="text-xs text-zinc-500">
                       Priority: {latestRec.risk_priority} · Due:{' '}
                       {latestRec.recommended_due_date ?? 'Immediate'}
                     </span>
                   </div>
+
                   {latestRec.technical_justification && (
                     <p className="text-xs text-zinc-500 leading-relaxed">
                       {latestRec.technical_justification}
                     </p>
                   )}
+
+                  {jetsonReachable && (
+                    <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col sm:flex-row items-stretch sm:items-end gap-3">
+                      <div className="flex-1 space-y-1">
+                        <label
+                          htmlFor={recCommentId}
+                          className="block text-[11px] font-medium text-zinc-500"
+                        >
+                          Engineer Sign-Off Note
+                        </label>
+                        <input
+                          id={recCommentId}
+                          name="decision_comments"
+                          type="text"
+                          value={decisionComment}
+                          onChange={(e) => setDecisionComment(e.target.value)}
+                          placeholder="Optional review note"
+                          className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={decidingId === latestRec.recommendation_id}
+                          onClick={() =>
+                            void handleRecommendationDecision(
+                              latestRec.recommendation_id,
+                              'APPROVED',
+                            )
+                          }
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={decidingId === latestRec.recommendation_id}
+                          onClick={() =>
+                            void handleRecommendationDecision(
+                              latestRec.recommendation_id,
+                              'DEFERRED',
+                            )
+                          }
+                        >
+                          Defer
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={decidingId === latestRec.recommendation_id}
+                          onClick={() =>
+                            void handleRecommendationDecision(
+                              latestRec.recommendation_id,
+                              'REJECTED',
+                            )
+                          }
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Responsive Visit & Bench-Test History Table */}
+              {/* Visit History Table (click a row to project that visit onto the 3D Digital Twin) */}
               <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
                 <div
                   tabIndex={0}
@@ -411,8 +548,17 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                     <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs">
                       {[...activePassport.visits].reverse().map((v) => {
                         const bt = v.bench_test;
+                        const isSelected = inspectedVisit?.visit_id === v.visit_id;
                         return (
-                          <tr key={v.visit_id}>
+                          <tr
+                            key={v.visit_id}
+                            onClick={() => setSelectedVisitId(v.visit_id)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-red-50/50 dark:bg-red-950/25'
+                                : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'
+                            }`}
+                          >
                             <th scope="row" className="py-3 px-3 font-semibold">
                               #{v.visit_number}
                             </th>
@@ -443,7 +589,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
               </div>
             </>
           ) : (
-            /* CASE 2 & CASE 3: Empty Passport Branching Workspace */
+            /* Empty Passport Branching Workspace */
             <div className="space-y-6">
               {emptyFlowMode === 'choose' && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -516,6 +662,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
         onClose={() => setCreateOpen(false)}
         onCreated={(detail) => {
           setActivePassport(detail);
+          setSelectedVisitId(null);
           setOfflineSource(false);
           setEmptyFlowMode('choose');
           setSearchParams({
