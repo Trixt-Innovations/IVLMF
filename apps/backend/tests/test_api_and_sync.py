@@ -3,10 +3,13 @@ from __future__ import annotations
 import time
 import unittest
 from collections.abc import Generator
+from typing import Any
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import JSON, String, create_engine
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PostgreSQLUUID
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -14,6 +17,16 @@ from app.deps import get_db
 from app.main import app
 from app.models import Base
 from app.seed import seed_database
+
+
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_: Any, compiler: Any, **kw: Any) -> str:
+    return compiler.visit_JSON(JSON(), **kw)
+
+
+@compiles(PostgreSQLUUID, "sqlite")
+def _compile_uuid_sqlite(type_: Any, compiler: Any, **kw: Any) -> str:
+    return compiler.visit_VARCHAR(String(36), **kw)
 
 
 def _build_test_session_factory() -> sessionmaker[Session]:
