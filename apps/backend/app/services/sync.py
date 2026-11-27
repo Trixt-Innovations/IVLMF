@@ -183,41 +183,8 @@ def get_sync_status(session: Session) -> SyncStatusResponse:
     )
 
     last_upload_utc = _ensure_utc(last_upload)
-    if last_upload_utc is None:
-        pending_counts = {
-            "valves": int(session.scalar(select(func.count()).select_from(Valve)) or 0),
-            "visits": int(session.scalar(select(func.count()).select_from(WorkshopVisit)) or 0),
-            "ai_predictions": int(
-                session.scalar(select(func.count()).select_from(AIPrediction)) or 0
-            ),
-        }
-    else:
-        pending_counts = {
-            "valves": int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(Valve)
-                    .where(Valve.updated_at >= last_upload_utc)
-                )
-                or 0
-            ),
-            "visits": int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(WorkshopVisit)
-                    .where(WorkshopVisit.created_at >= last_upload_utc)
-                )
-                or 0
-            ),
-            "ai_predictions": int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(AIPrediction)
-                    .where(AIPrediction.prediction_timestamp >= last_upload_utc)
-                )
-                or 0
-            ),
-        }
+    delta_rows = _collect_delta_rows(session, last_upload_utc)
+    pending_counts = {key: len(items) for key, items in delta_rows.items()}
 
     recent_logs = list(
         session.scalars(
@@ -281,22 +248,24 @@ def export_delta_bundle(
     counts = {key: len(rows) for key, rows in serialized_payload.items()}
     total_records = sum(counts.values())
 
-    sync_log = SyncLog(
-        sync_id=uuid4(),
-        sync_direction="UPLOAD",
-        sync_started_at=now_utc,
-        records_processed=total_records,
-        records_succeeded=0,
-        records_failed=0,
-        sync_status="PENDING",
-        edge_device_id=jetson_dev.device_id,
-    )
-    session.add(sync_log)
+    batch_id = uuid4()
+    if total_records > 0:
+        sync_log = SyncLog(
+            sync_id=batch_id,
+            sync_direction="UPLOAD",
+            sync_started_at=now_utc,
+            records_processed=total_records,
+            records_succeeded=0,
+            records_failed=0,
+            sync_status="PENDING",
+            edge_device_id=jetson_dev.device_id,
+        )
+        session.add(sync_log)
     session.commit()
 
     return SyncExportBundle(
         bundle_version="1.0",
-        sync_id=sync_log.sync_id,
+        sync_id=batch_id,
         exported_at=now_utc,
         since=effective_since,
         source_device_name=jetson_dev.device_name or JETSON_DEVICE_NAME,
