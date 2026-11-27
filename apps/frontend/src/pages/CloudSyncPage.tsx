@@ -86,6 +86,11 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     setBusyStep(1);
     try {
       const bundle = await exportDeltaFromJetson();
+      if (bundle.total_records === 0) {
+        await loadJetsonStatus();
+        toast.info('No unsynced records on Jetson');
+        return;
+      }
       await stageExportBundleForCloud(bundle);
       await loadJetsonStatus();
       toast.success(`Staged ${bundle.total_records} record(s) on tablet`);
@@ -186,12 +191,17 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
               {pendingJetsonTotal !== null ? pendingJetsonTotal : '—'}
             </div>
             <p className="text-xs text-zinc-500">
-              {jetsonReachable ? 'Unsynced items on Jetson' : 'Connect to workshop Wi-Fi'}
+              {!jetsonReachable
+                ? 'Connect to workshop Wi-Fi'
+                : pendingJetsonTotal === 0
+                  ? 'All records synced'
+                  : 'Unsynced items on Jetson'}
             </p>
           </div>
 
           <Button
-            disabled={!jetsonReachable || busyStep !== null}
+            variant={pendingJetsonTotal && pendingJetsonTotal > 0 ? 'default' : 'outline'}
+            disabled={!jetsonReachable || pendingJetsonTotal === 0 || busyStep !== null}
             onClick={() => void handlePullFromJetson()}
             className="w-full"
           >
