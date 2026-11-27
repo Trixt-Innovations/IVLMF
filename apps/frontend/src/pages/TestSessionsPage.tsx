@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { BenchTestForm } from '@/components/passports/BenchTestForm';
+import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
 import { previewStatelessInference } from '@/lib/api';
 import type { BenchTestPayload, InferenceResultOut } from '@/lib/types';
 
@@ -9,6 +10,7 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
   const [manufacturer, setManufacturer] = useState('Anderson Greenwood');
   const [valveSize, setValveSize] = useState('2J3');
   const [submitting, setSubmitting] = useState(false);
+  const [lastPayload, setLastPayload] = useState<BenchTestPayload | null>(null);
   const [preview, setPreview] = useState<InferenceResultOut | null>(null);
 
   const handlePreview = async (payload: BenchTestPayload) => {
@@ -24,6 +26,7 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
         manufacturer: manufacturer.trim() || null,
         valve_size: valveSize.trim() || null,
       });
+      setLastPayload(payload);
       setPreview(res);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Preview failed');
@@ -77,38 +80,57 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
         />
       </div>
 
-      {preview && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-            <span className="text-xs font-medium text-zinc-500">Fused Health</span>
-            <div className="text-3xl font-semibold">
-              {(preview.fused_health_index * 100).toFixed(1)}%
-            </div>
-            <p className="text-xs text-zinc-500">
-              ONNX {(preview.health_index_onnx * 100).toFixed(1)}% · GBDT{' '}
-              {(preview.health_index_gbdt * 100).toFixed(1)}%
-            </p>
-          </div>
+      {preview && lastPayload && (
+        <div className="space-y-8">
+          <ValveCrossSectionTwin
+            telemetry={{
+              setPressure: lastPayload.set_pressure ?? null,
+              pop1: lastPayload.pop_1 ?? null,
+              pop2: lastPayload.pop_2 ?? null,
+              reseatPressure: lastPayload.reseat_pressure ?? null,
+              hgt1: lastPayload.hgt_1 ?? null,
+              hgt2: lastPayload.hgt_2 ?? null,
+              inServiceCreepMm:
+                typeof preview.engineered_features.in_service_height_creep_mm === 'number'
+                  ? preview.engineered_features.in_service_height_creep_mm
+                  : null,
+              healthScore: preview.fused_health_index,
+              predictedCondition: preview.predicted_condition,
+            }}
+          />
 
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-            <span className="text-xs font-medium text-zinc-500">Condition</span>
-            <div className="text-2xl font-semibold">
-              {preview.predicted_condition.replaceAll('_', ' ')}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+              <span className="text-xs font-medium text-zinc-500">Fused Health</span>
+              <div className="text-3xl font-semibold">
+                {(preview.fused_health_index * 100).toFixed(1)}%
+              </div>
+              <p className="text-xs text-zinc-500">
+                ONNX {(preview.health_index_onnx * 100).toFixed(1)}% · GBDT{' '}
+                {(preview.health_index_gbdt * 100).toFixed(1)}%
+              </p>
             </div>
-            <p className="text-xs text-zinc-500">
-              {(preview.condition_confidence * 100).toFixed(0)}% confidence ·{' '}
-              {preview.inference_latency_ms} ms
-            </p>
-          </div>
 
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-            <span className="text-xs font-medium text-zinc-500">Action</span>
-            <div className="text-lg font-semibold">
-              {preview.recommendation.recommended_action.replaceAll('_', ' ')}
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+              <span className="text-xs font-medium text-zinc-500">Condition</span>
+              <div className="text-2xl font-semibold">
+                {preview.predicted_condition.replaceAll('_', ' ')}
+              </div>
+              <p className="text-xs text-zinc-500">
+                {(preview.condition_confidence * 100).toFixed(0)}% confidence ·{' '}
+                {preview.inference_latency_ms} ms
+              </p>
             </div>
-            <p className="text-xs text-zinc-500">
-              Next-visit risk {(preview.next_visit_failure_prob * 100).toFixed(1)}%
-            </p>
+
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+              <span className="text-xs font-medium text-zinc-500">Action</span>
+              <div className="text-lg font-semibold">
+                {preview.recommendation.recommended_action.replaceAll('_', ' ')}
+              </div>
+              <p className="text-xs text-zinc-500">
+                Next-visit risk {(preview.next_visit_failure_prob * 100).toFixed(1)}%
+              </p>
+            </div>
           </div>
         </div>
       )}
