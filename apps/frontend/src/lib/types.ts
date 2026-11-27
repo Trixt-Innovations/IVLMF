@@ -191,3 +191,73 @@ export interface SyncImportRequest {
   tablet_serial_number?: string | null;
   payload: Record<string, Array<Record<string, unknown>>>;
 }
+
+export interface PassportCreatePayload {
+  valve_tag: string;
+  passport_number?: string | null;
+  manufacturer?: string | null;
+  model_number?: string | null;
+  serial_number?: string | null;
+  valve_size?: string | null;
+  orifice_designation?: string | null;
+  set_pressure?: number | null;
+  pressure_unit?: string;
+  installation_location?: string | null;
+}
+
+export interface BenchTestPayload {
+  set_pressure?: number | null;
+  pop_1?: number | null;
+  pop_2?: number | null;
+  reseat_pressure?: number | null;
+  hgt_1?: number | null;
+  hgt_2?: number | null;
+  pop_1_text_fail_flag?: boolean;
+  pop_2_text_fail_flag?: boolean;
+  hgt_2_text_fail_flag?: boolean;
+  remarks?: string | null;
+  test_date?: string | null;
+  work_order_number?: string | null;
+  notes?: string | null;
+  data_origin?: 'REAL' | 'MANUAL' | 'SIMULATED';
+}
+
+export interface InferenceResultOut {
+  health_index_onnx: number;
+  health_index_gbdt: number;
+  fused_health_index: number;
+  predicted_condition: string;
+  condition_confidence: number;
+  condition_probabilities: Record<string, number>;
+  next_visit_failure_prob: number;
+  is_anomaly: boolean;
+  anomaly_score: number;
+  is_cold_start: boolean;
+  visit_number: number;
+  execution_provider: string;
+  inference_latency_ms: number;
+  engineered_features: Record<string, number | string | null>;
+  recommendation: {
+    recommended_action: string;
+    risk_priority: string;
+    due_in_days: number;
+    technical_justification: string;
+  };
+}
+
+export interface VisitPredictionResponse {
+  visit_id: string;
+  visit_number: number;
+  test_id: string;
+  primary_prediction_id: string;
+  recommendation_id: string;
+  twin_state_version: number;
+  inference: InferenceResultOut;
+}
+
+export interface BackfillPredictionResponse {
+  valve_id: string;
+  passport_id: string;
+  records_processed: number;
+  results: VisitPredictionResponse[];
+}
