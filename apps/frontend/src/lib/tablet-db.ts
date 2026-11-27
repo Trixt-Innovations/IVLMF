@@ -195,6 +195,17 @@ export async function clearDeliveredJetsonAck(syncId: string): Promise<void> {
 }
 
 export async function listPendingUploads(): Promise<PendingUploadBundle[]> {
+  // Automatically prune any legacy 0-record bundles staged when DB was empty
+  const zeroItems = await tabletDb.pendingUploads.filter((u) => u.totalRecords === 0).toArray();
+  if (zeroItems.length > 0) {
+    await tabletDb.transaction('rw', tabletDb.pendingUploads, tabletDb.pendingAcks, async () => {
+      for (const z of zeroItems) {
+        await tabletDb.pendingUploads.delete(z.syncId);
+        await tabletDb.pendingAcks.delete(z.syncId);
+      }
+    });
+    notifyTabletDbChanged();
+  }
   return tabletDb.pendingUploads.orderBy('exportedAt').reverse().toArray();
 }
 
