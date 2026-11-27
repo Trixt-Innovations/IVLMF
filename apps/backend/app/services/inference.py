@@ -553,6 +553,7 @@ def _persist_inference_for_visit_test(
     )
 
     session.add_all([pred_onnx, pred_b, pred_c, pred_d, pred_anom])
+    session.flush()
 
     base_date: date = (
         test_rec.test_date.astimezone(timezone.utc).date()
@@ -707,6 +708,7 @@ def _create_visit_and_test_rows(
         created_at=now_utc,
     )
     session.add(visit)
+    session.flush()
 
     if predicted_condition == "FAILED":
         test_result = "FAIL"
@@ -739,6 +741,7 @@ def _create_visit_and_test_rows(
         data_origin=data_origin,
     )
     session.add(test_rec)
+    session.flush()
 
     if predicted_condition == "FAILED":
         session.add(
