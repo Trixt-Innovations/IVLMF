@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Enum,
@@ -489,6 +490,42 @@ class ValveTestRecord(Base):
         Numeric(12, 4), comment="Snapshot of valves.set_pressure at test time"
     )
     measured_set_pressure: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    pop_1_pressure: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), comment="1st pop pressure (bar) mapped to AI feature pop_1"
+    )
+    pop_2_pressure: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), comment="2nd pop pressure (bar) mapped to AI feature pop_2"
+    )
+    reseat_pressure: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), comment="Reseat pressure (bar) used to derive blowdown_pct"
+    )
+    height_1_mm: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), comment="1st adjusting screw height (mm) mapped to AI feature hgt_1"
+    )
+    height_2_mm: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), comment="2nd adjusting screw height (mm) mapped to AI feature hgt_2"
+    )
+    pop_1_text_fail_flag: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+        comment="True when 1st pop reading was recorded as non-numeric failure text",
+    )
+    pop_2_text_fail_flag: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+        comment="True when 2nd pop reading was recorded as non-numeric failure text",
+    )
+    hgt_2_text_fail_flag: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+        comment="True when 2nd height reading was recorded as non-numeric failure text",
+    )
+    remarks: Mapped[str | None] = mapped_column(
+        Text, comment="Workshop test status or remark (e.g. OK, SERVICED, FAILED)"
+    )
     leakage_rate: Mapped[Decimal | None] = mapped_column(Numeric(14, 8))
     leakage_unit: Mapped[str | None] = mapped_column(String(30))
     test_medium: Mapped[str | None] = mapped_column(String(50))
