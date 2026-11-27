@@ -571,7 +571,9 @@ def create_passport(
         last_accessed_at=now_utc,
         passport_version=1,
     )
-    session.add_all([valve, passport])
+    session.add(valve)
+    session.flush()
+    session.add(passport)
     session.commit()
 
     return _build_passport_detail(session, passport, valve, engine)
