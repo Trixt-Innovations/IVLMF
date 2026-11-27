@@ -23,8 +23,22 @@ export interface NetworkEndpointsConfig {
 
 const STORAGE_KEY = 'ivlmf_network_endpoints_v1';
 
+function resolveDefaultJetsonUrl(): string {
+  if (import.meta.env.VITE_JETSON_API_URL) {
+    return import.meta.env.VITE_JETSON_API_URL;
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  ) {
+    return window.location.origin;
+  }
+  return 'http://localhost:8000';
+}
+
 const DEFAULT_CONFIG: NetworkEndpointsConfig = {
-  jetsonBaseUrl: import.meta.env.VITE_JETSON_API_URL || 'http://localhost:8000',
+  jetsonBaseUrl: resolveDefaultJetsonUrl(),
   cloudSyncUrl: import.meta.env.VITE_CLOUD_SYNC_URL || 'https://cloud.trixt-ivlmf.example/api/sync',
   mockCloudMode: true,
   tabletDeviceName: 'IVLMF-Workshop-Tablet-01',
