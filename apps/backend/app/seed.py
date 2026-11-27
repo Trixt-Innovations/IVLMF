@@ -314,6 +314,15 @@ def seed_database(
 
     df_sorted = df.sort_values(["valve_id", "visit_number"]).reset_index(drop=True)
 
+    new_valves: list[Valve] = []
+    new_passports: list[DigitalValvePassport] = []
+    new_splits: list[DatasetValveSplit] = []
+    new_visits: list[WorkshopVisit] = []
+    new_tests: list[ValveTestRecord] = []
+    new_dataset_items: list[DatasetItem] = []
+    new_failures: list[FailureRecord] = []
+    new_twins: list[DigitalTwinState] = []
+
     for valve_tag, group in df_sorted.groupby("valve_id", sort=False):
         valve_tag_str = str(valve_tag)
         latest_row = group.iloc[-1]
@@ -365,7 +374,7 @@ def seed_database(
                 created_at=now_utc,
                 updated_at=now_utc,
             )
-            session.add(valve)
+            new_valves.append(valve)
             existing_valves[valve_tag_str] = valve
             counts["valves_created"] += 1
 
@@ -381,7 +390,7 @@ def seed_database(
                 created_at=now_utc,
                 passport_version=1,
             )
-            session.add(passport)
+            new_passports.append(passport)
             existing_passports[valve.valve_id] = passport
             counts["passports_created"] += 1
 
@@ -393,7 +402,7 @@ def seed_database(
                 valve_id=valve.valve_id,
                 split=split_map.get(valve_tag_str, "TRAIN"),
             )
-            session.add(split_row)
+            new_splits.append(split_row)
             existing_splits[split_key] = split_row
 
         last_visit_id: UUID | None = None
@@ -432,7 +441,7 @@ def seed_database(
                     notes=visit_notes,
                     created_at=now_utc,
                 )
-                session.add(visit)
+                new_visits.append(visit)
                 existing_visits[visit_key] = visit
                 counts["visits_created"] += 1
 
@@ -465,10 +474,10 @@ def seed_database(
                     test_result=test_result,
                     data_origin="REAL",
                 )
-                session.add(test_rec)
+                new_tests.append(test_rec)
                 counts["tests_created"] += 1
 
-                session.add(
+                new_dataset_items.append(
                     DatasetItem(
                         item_id=_det_uuid(f"dataset_item:test:{valve_tag_str}:{visit_num}"),
                         dataset_id=dataset.dataset_id,
@@ -480,7 +489,7 @@ def seed_database(
                 )
 
                 if cond == "FAILED":
-                    session.add(
+                    new_failures.append(
                         FailureRecord(
                             failure_id=_det_uuid(f"failure:{valve_tag_str}:{visit_num}"),
                             valve_id=valve.valve_id,
@@ -518,7 +527,7 @@ def seed_database(
                 state_source="MEASURED",
                 updated_at=now_utc,
             )
-            session.add(twin)
+            new_twins.append(twin)
             existing_twins[valve.valve_id] = twin
             counts["twins_upserted"] += 1
         else:
@@ -527,6 +536,24 @@ def seed_database(
             twin.last_visit_id = last_visit_id
             twin.last_test_id = last_test_id
             twin.updated_at = now_utc
+
+    # Flush strictly in parent -> child topological order for PostgreSQL foreign keys
+    if new_valves:
+        session.add_all(new_valves)
+        session.flush()
+    if new_passports or new_splits or new_visits:
+        session.add_all(new_passports)
+        session.add_all(new_splits)
+        session.add_all(new_visits)
+        session.flush()
+    if new_tests:
+        session.add_all(new_tests)
+        session.flush()
+    if new_dataset_items or new_failures or new_twins:
+        session.add_all(new_dataset_items)
+        session.add_all(new_failures)
+        session.add_all(new_twins)
+        session.flush()
 
     session.commit()
     return counts
