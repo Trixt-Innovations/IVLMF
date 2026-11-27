@@ -193,3 +193,40 @@ export async function clearDeliveredJetsonAck(syncId: string): Promise<void> {
   });
   notifyTabletDbChanged();
 }
+
+export async function listPendingUploads(): Promise<PendingUploadBundle[]> {
+  return tabletDb.pendingUploads.orderBy('exportedAt').reverse().toArray();
+}
+
+export async function listPendingAcks(): Promise<PendingJetsonAck[]> {
+  return tabletDb.pendingAcks.orderBy('queuedAt').toArray();
+}
+
+export async function listPendingImports(): Promise<PendingCloudImport[]> {
+  return tabletDb.pendingImports.orderBy('pulledAt').toArray();
+}
+
+export async function stageCloudImportForJetson(
+  cloudReference: string | null,
+  payload: Record<string, Array<Record<string, unknown>>>,
+): Promise<void> {
+  const recordCount = Object.values(payload).reduce(
+    (acc, items) => acc + (Array.isArray(items) ? items.length : 0),
+    0,
+  );
+  if (recordCount === 0) return;
+
+  await tabletDb.pendingImports.put({
+    id: crypto.randomUUID(),
+    pulledAt: new Date().toISOString(),
+    cloudReference,
+    recordCount,
+    payload,
+  });
+  notifyTabletDbChanged();
+}
+
+export async function clearDeliveredCloudImport(id: string): Promise<void> {
+  await tabletDb.pendingImports.delete(id);
+  notifyTabletDbChanged();
+}
