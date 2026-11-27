@@ -1,0 +1,117 @@
+import { useId, useState } from 'react';
+import { toast } from 'sonner';
+import { BenchTestForm } from '@/components/passports/BenchTestForm';
+import { previewStatelessInference } from '@/lib/api';
+import type { BenchTestPayload, InferenceResultOut } from '@/lib/types';
+
+export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean }) {
+  const baseId = useId();
+  const [manufacturer, setManufacturer] = useState('Anderson Greenwood');
+  const [valveSize, setValveSize] = useState('2J3');
+  const [submitting, setSubmitting] = useState(false);
+  const [preview, setPreview] = useState<InferenceResultOut | null>(null);
+
+  const handlePreview = async (payload: BenchTestPayload) => {
+    if (!payload.set_pressure) {
+      toast.error('Set pressure is required');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await previewStatelessInference({
+        ...payload,
+        set_pressure: payload.set_pressure,
+        manufacturer: manufacturer.trim() || null,
+        valve_size: valveSize.trim() || null,
+      });
+      setPreview(res);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Preview failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
+      <h1 className="text-2xl font-semibold tracking-tight">Bench Test Preview</h1>
+
+      <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <label htmlFor={`${baseId}-mk`} className="block text-xs font-medium text-zinc-500">
+              Manufacturer
+            </label>
+            <input
+              id={`${baseId}-mk`}
+              name="manufacturer"
+              type="text"
+              value={manufacturer}
+              onChange={(e) => setManufacturer(e.target.value)}
+              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor={`${baseId}-sz`} className="block text-xs font-medium text-zinc-500">
+              Size / Orifice
+            </label>
+            <input
+              id={`${baseId}-sz`}
+              name="valve_size"
+              type="text"
+              autoCorrect="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              value={valveSize}
+              onChange={(e) => setValveSize(e.target.value)}
+              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+            />
+          </div>
+        </div>
+
+        <BenchTestForm
+          defaultSetPressure={35}
+          submitLabel={jetsonReachable ? 'Preview AI Result' : 'Jetson Offline'}
+          submitting={submitting || !jetsonReachable}
+          onSubmit={handlePreview}
+        />
+      </div>
+
+      {preview && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+            <span className="text-xs font-medium text-zinc-500">Fused Health</span>
+            <div className="text-3xl font-semibold">
+              {(preview.fused_health_index * 100).toFixed(1)}%
+            </div>
+            <p className="text-xs text-zinc-500">
+              ONNX {(preview.health_index_onnx * 100).toFixed(1)}% · GBDT{' '}
+              {(preview.health_index_gbdt * 100).toFixed(1)}%
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+            <span className="text-xs font-medium text-zinc-500">Condition</span>
+            <div className="text-2xl font-semibold">
+              {preview.predicted_condition.replaceAll('_', ' ')}
+            </div>
+            <p className="text-xs text-zinc-500">
+              {(preview.condition_confidence * 100).toFixed(0)}% confidence ·{' '}
+              {preview.inference_latency_ms} ms
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+            <span className="text-xs font-medium text-zinc-500">Action</span>
+            <div className="text-lg font-semibold">
+              {preview.recommendation.recommended_action.replaceAll('_', ' ')}
+            </div>
+            <p className="text-xs text-zinc-500">
+              Next-visit risk {(preview.next_visit_failure_prob * 100).toFixed(1)}%
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
