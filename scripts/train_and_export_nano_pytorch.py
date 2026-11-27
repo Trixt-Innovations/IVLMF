@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -143,18 +144,28 @@ def train_and_export_nano(
         test_preds = model(torch.from_numpy(X_test_raw).to(device)).cpu().numpy()
         mae = float(np.mean(np.abs(test_preds - y_test)))
 
+    preprocess_meta = {
+        "input_dim": int(X_train_raw.shape[1]),
+        "n_num": n_num,
+        "numeric_cols": numeric_cols,
+        "cat_cols": cat_cols,
+        "cat_vocab": cat_vocab,
+        "medians": {k: float(v) for k, v in medians.to_dict().items()},
+        "scaler_mean": [float(v) for v in scaler_mean.tolist()],
+        "scaler_scale": [float(v) for v in scaler_scale.tolist()],
+    }
+
     torch.save(
         {
             "state_dict": model.state_dict(),
-            "input_dim": X_train_raw.shape[1],
-            "n_num": n_num,
-            "numeric_cols": numeric_cols,
-            "cat_vocab": cat_vocab,
-            "medians": medians.to_dict(),
-            "scaler_mean": scaler_mean.tolist(),
-            "scaler_scale": scaler_scale.tolist(),
+            **preprocess_meta,
         },
         target_dir / "health_index_nano.pt",
+    )
+
+    (target_dir / "preprocess.json").write_text(
+        json.dumps(preprocess_meta, indent=2) + "\n",
+        encoding="utf-8",
     )
 
     # Export ONNX model on CPU for Jetson Orin Nano ONNX Runtime / trtexec conversion
@@ -171,7 +182,9 @@ def train_and_export_nano(
         opset_version=17,
     )
 
-    print(f"PyTorch Test MAE: {mae:.4f} | Saved .pt and .onnx to {target_dir.resolve()}")
+    print(
+        f"PyTorch Test MAE: {mae:.4f} | Saved .pt, .onnx, and preprocess.json to {target_dir.resolve()}"
+    )
 
 
 if __name__ == "__main__":
