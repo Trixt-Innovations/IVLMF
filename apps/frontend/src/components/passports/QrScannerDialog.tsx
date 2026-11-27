@@ -1,3 +1,4 @@
+import jsQR from 'jsqr';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,21 @@ interface QrScannerDialogProps {
   onDetected: (code: string) => void;
 }
 
+function describeCameraError(err: unknown): string {
+  if (err instanceof DOMException) {
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      return 'Camera permission denied. Allow camera access in your browser settings, or enter the code below.';
+    }
+    if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+      return 'No camera detected on this device. Enter the passport code below.';
+    }
+    if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+      return 'Camera is currently in use by another application.';
+    }
+  }
+  return 'Unable to start camera. Enter the passport code manually below.';
+}
+
 export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -25,6 +41,7 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
   const manualInputId = useId();
 
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [decoderNote, setDecoderNote] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
 
   useEffect(() => {
@@ -34,6 +51,7 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
     if (open && !dialog.open) {
       setManualCode('');
       setCameraError(null);
+      setDecoderNote(null);
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
@@ -70,7 +88,7 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
     };
   }, []);
 
-  // Camera + native BarcodeDetector loop when open
+  // 1. Request camera access FIRST via getUserMedia(), THEN check BarcodeDetector (with jsQR fallback)
   useEffect(() => {
     if (!open) return;
 
@@ -80,53 +98,101 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
 
     const startScanner = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Camera unavailable over plain HTTP. Enter or paste code below.');
-        return;
-      }
-      if (!window.BarcodeDetector) {
-        setCameraError('Native QR reader unsupported in this browser. Enter code below.');
+        setCameraError(
+          window.isSecureContext
+            ? 'Camera API unavailable in this browser. Enter the code below.'
+            : 'Camera access requires HTTPS or localhost. Enter the code below.',
+        );
         return;
       }
 
+      // Ask for camera permission FIRST before inspecting QR decoder support
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
+          video: { facingMode: { ideal: 'environment' } },
           audio: false,
         });
-        if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
+      } catch (err) {
+        if (!cancelled) {
+          setCameraError(describeCameraError(err));
         }
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
+        return;
+      }
+
+      if (cancelled) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const video = videoRef.current;
+      if (!video) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      video.srcObject = stream;
+      try {
         await video.play();
+      } catch {
+        // ignore play interruption if dialog closed rapidly
+      }
 
-        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      // Now that camera permission is granted and video is live, select native BarcodeDetector or jsQR fallback
+      let nativeDetector: BarcodeDetectorLike | null = null;
+      if (typeof window.BarcodeDetector === 'function') {
+        try {
+          nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        } catch {
+          nativeDetector = null;
+        }
+      }
 
-        const tick = async () => {
-          if (cancelled || !videoRef.current) return;
-          try {
-            if (videoRef.current.readyState >= 2) {
-              const codes = await detector.detect(videoRef.current);
+      const offscreenCanvas = nativeDetector ? null : document.createElement('canvas');
+      const offscreenCtx = offscreenCanvas
+        ? offscreenCanvas.getContext('2d', { willReadFrequently: true })
+        : null;
+
+      if (!nativeDetector) {
+        setDecoderNote('Scanning via software QR reader');
+      }
+
+      const tick = async () => {
+        if (cancelled || !videoRef.current) return;
+        const vid = videoRef.current;
+
+        if (vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+          if (nativeDetector) {
+            try {
+              const codes = await nativeDetector.detect(vid);
               const hit = codes.find((c) => c.rawValue?.trim());
               if (hit?.rawValue) {
                 onDetected(hit.rawValue.trim());
                 onClose();
                 return;
               }
+            } catch {
+              // continue next frame
             }
-          } catch {
-            // continue scanning next frame
+          } else if (offscreenCanvas && offscreenCtx) {
+            offscreenCanvas.width = vid.videoWidth;
+            offscreenCanvas.height = vid.videoHeight;
+            offscreenCtx.drawImage(vid, 0, 0, vid.videoWidth, vid.videoHeight);
+            const imageData = offscreenCtx.getImageData(0, 0, vid.videoWidth, vid.videoHeight);
+            const decoded = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: 'dontInvert',
+            });
+            if (decoded?.data?.trim()) {
+              onDetected(decoded.data.trim());
+              onClose();
+              return;
+            }
           }
-          rafId = window.requestAnimationFrame(() => void tick());
-        };
-        rafId = window.requestAnimationFrame(() => void tick());
-      } catch {
-        if (!cancelled) {
-          setCameraError('Camera permission denied or unavailable. Enter code below.');
         }
-      }
+
+        rafId = window.requestAnimationFrame(() => void tick());
+      };
+
+      rafId = window.requestAnimationFrame(() => void tick());
     };
 
     void startScanner();
@@ -160,9 +226,14 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
     >
       <div className="p-6 space-y-5">
         <div className="flex items-center justify-between">
-          <h1 id={titleId} className="text-base font-semibold">
-            Scan Passport QR
-          </h1>
+          <div>
+            <h1 id={titleId} className="text-base font-semibold">
+              Scan Passport QR
+            </h1>
+            {decoderNote && !cameraError && (
+              <p className="text-[11px] text-zinc-500 mt-0.5">{decoderNote}</p>
+            )}
+          </div>
           <button
             type="button"
             aria-label="Close QR scanner"
@@ -174,17 +245,12 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
         </div>
 
         {cameraError ? (
-          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-4 text-xs text-zinc-500">
+          <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-4 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
             {cameraError}
           </div>
         ) : (
           <div className="aspect-square w-full overflow-hidden rounded-xl bg-zinc-950 border border-zinc-800">
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              className="w-full h-full object-cover"
-            />
+            <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
           </div>
         )}
 
@@ -201,7 +267,6 @@ export function QrScannerDialog({ open, onClose, onDetected }: QrScannerDialogPr
               name="code"
               type="text"
               required
-              autoFocus
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
