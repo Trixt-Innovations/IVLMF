@@ -194,3 +194,64 @@ export async function previewStatelessInference(
     body: JSON.stringify(payload),
   });
 }
+
+export async function updateRecommendationDecisionOnJetson(
+  recommendationId: string,
+  decisionStatus: 'APPROVED' | 'REJECTED' | 'DEFERRED',
+  decisionComments?: string | null,
+): Promise<void> {
+  await jetsonFetch(`/api/recommendations/${encodeURIComponent(recommendationId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      decision_status: decisionStatus,
+      decision_comments: decisionComments?.trim() || null,
+    }),
+  });
+}
+
+export interface CloudSyncReceipt {
+  cloud_reference: string;
+  cloud_delta?: Record<string, Array<Record<string, unknown>>>;
+}
+
+export async function syncBundleWithCloud(
+  bundle: SyncExportBundle,
+): Promise<CloudSyncReceipt> {
+  const { cloudSyncUrl, mockCloudMode, tabletDeviceName } = getNetworkConfig();
+
+  if (mockCloudMode) {
+    // Simulated cloud receipt for offline / pre-cloud testing
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    const shortId = bundle.sync_id.slice(0, 8);
+    const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+    return {
+      cloud_reference: `sim-cloud-${stamp}-${shortId}`,
+    };
+  }
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(cloudSyncUrl, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        bundle,
+        tablet_device_name: tabletDeviceName,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`Cloud HTTP ${response.status}`);
+    }
+    const data = (await response.json()) as Partial<CloudSyncReceipt>;
+    return {
+      cloud_reference: data.cloud_reference || `cloud-${bundle.sync_id.slice(0, 8)}`,
+      cloud_delta: data.cloud_delta,
+    };
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
