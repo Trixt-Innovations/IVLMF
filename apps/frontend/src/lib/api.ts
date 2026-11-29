@@ -119,8 +119,15 @@ export async function fetchJetsonHealth(): Promise<HealthResponse> {
   return jetsonFetch<HealthResponse>('/api/health', { timeoutMs: 3500 });
 }
 
-export async function fetchValves(query?: string, limit = 50): Promise<ValveListItem[]> {
-  const params = new URLSearchParams({ limit: String(limit) });
+export async function fetchValves(
+  query?: string,
+  limit = 50,
+  offset = 0,
+): Promise<ValveListItem[]> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
   if (query?.trim()) params.set('q', query.trim());
   return jetsonFetch<ValveListItem[]>(`/api/valves?${params.toString()}`);
 }
