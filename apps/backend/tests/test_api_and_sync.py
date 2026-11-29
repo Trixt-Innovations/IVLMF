@@ -89,6 +89,8 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         self.assertTrue(detail["has_history"])
         self.assertGreaterEqual(len(detail["visits"]), 1)
         self.assertGreaterEqual(len(detail["predictions"]), 5)
+        self.assertGreaterEqual(len(detail["rul_predictions"]), 1)
+        self.assertGreater(detail["rul_predictions"][0]["predicted_rul_days"], 0)
         prev_visits = len(detail["visits"])
 
         # Submit follow-up bench test on RV-1936
@@ -108,6 +110,7 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         res = new_test.json()
         self.assertEqual(res["visit_number"], prev_visits + 1)
         self.assertFalse(res["inference"]["is_cold_start"])
+        self.assertGreater(res["inference"]["rul"]["predicted_rul_days"], 0)
 
     def test_case_2_create_passport_and_backfill_old_records(self) -> None:
         created = self.client.post(
