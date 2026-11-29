@@ -400,8 +400,19 @@ def get_inference_engine() -> EdgeInferenceEngine:
     return _DEFAULT_ENGINE
 
 
+def reload_inference_engine(
+    jetson_dir: Path = DEFAULT_JETSON_DIR,
+    sklearn_dir: Path = DEFAULT_SKLEARN_DIR,
+) -> EdgeInferenceEngine:
+    """Thread-safely reload the live ONNX + scikit-learn inference singleton after retraining."""
+    global _DEFAULT_ENGINE
+    with _ENGINE_LOCK:
+        _DEFAULT_ENGINE = EdgeInferenceEngine(jetson_dir=jetson_dir, sklearn_dir=sklearn_dir)
+        return _DEFAULT_ENGINE
+
+
 def _ensure_registered_models(session: Session) -> dict[str, AIModel]:
-    """Fetch (or register on-the-fly if DB wasn't seeded yet) the 5 AIModel rows."""
+    """Fetch the latest DEPLOYED AIModel rows (or register v1 on-the-fly if DB wasn't seeded yet)."""
     result: dict[str, AIModel] = {}
     now_utc = datetime.now(timezone.utc)
     default_specs = {
@@ -414,11 +425,21 @@ def _ensure_registered_models(session: Session) -> dict[str, AIModel]:
 
     for key, (m_name, m_ver) in MODEL_NAMES.items():
         row = session.scalar(
-            select(AIModel).where(
+            select(AIModel)
+            .where(
                 AIModel.model_name == m_name,
-                AIModel.model_version == m_ver,
+                AIModel.model_status == "DEPLOYED",
             )
+            .order_by(AIModel.training_date.desc())
+            .limit(1)
         )
+        if row is None:
+            row = session.scalar(
+                select(AIModel).where(
+                    AIModel.model_name == m_name,
+                    AIModel.model_version == m_ver,
+                )
+            )
         if row is None:
             m_type, purpose, fw, path = default_specs[key]
             checksum = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
