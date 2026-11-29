@@ -466,16 +466,19 @@ def list_valves(
     stmt = stmt.order_by(Valve.valve_tag.asc()).offset(offset).limit(limit)
     rows = session.execute(stmt).all()
 
+    valve_ids = [valve.valve_id for valve, _, _ in rows]
+    visit_counts_map: dict[UUID, int] = {}
+    if valve_ids:
+        count_rows = session.execute(
+            select(WorkshopVisit.valve_id, func.count())
+            .where(WorkshopVisit.valve_id.in_(valve_ids))
+            .group_by(WorkshopVisit.valve_id)
+        ).all()
+        visit_counts_map = {v_id: int(cnt) for v_id, cnt in count_rows}
+
     out: list[ValveListItem] = []
     for valve, passport, twin in rows:
-        v_count = int(
-            session.scalar(
-                select(func.count())
-                .select_from(WorkshopVisit)
-                .where(WorkshopVisit.valve_id == valve.valve_id)
-            )
-            or 0
-        )
+        v_count = visit_counts_map.get(valve.valve_id, 0)
         out.append(
             ValveListItem(
                 valve_id=valve.valve_id,
