@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AIPrediction,
+    DatasetItem,
     DigitalTwinState,
     DigitalValvePassport,
     EdgeDevice,
@@ -28,6 +29,10 @@ from app.schemas import (
     SyncImportResponse,
     SyncLogOut,
     SyncStatusResponse,
+)
+from app.services.retraining import (
+    get_dataset_and_model_lineage,
+    ingest_synced_tests_and_retrain,
 )
 
 JETSON_DEVICE_NAME = "IVLMF-Jetson-Orin-Nano"
@@ -119,43 +124,125 @@ def _get_or_create_edge_device(
 
 def _collect_delta_rows(
     session: Session,
-    since: datetime | None,
+    since: datetime | None = None,
 ) -> dict[str, list[Any]]:
+    """Collect ONLY newly tested valve records that have not yet been ingested into a Dataset version."""
     since_utc = _ensure_utc(since)
 
-    valves_stmt = select(Valve)
-    passports_stmt = select(DigitalValvePassport)
-    visits_stmt = select(WorkshopVisit)
-    tests_stmt = select(ValveTestRecord).join(
-        WorkshopVisit, WorkshopVisit.visit_id == ValveTestRecord.visit_id
+    ingested_test_ids_subq = select(DatasetItem.item_ref_id).where(
+        DatasetItem.item_type == "TEST"
     )
-    preds_stmt = select(AIPrediction)
-    recs_stmt = select(MaintenanceRecommendation)
-    twins_stmt = select(DigitalTwinState)
-    failures_stmt = select(FailureRecord)
-
+    tests_stmt = (
+        select(ValveTestRecord)
+        .join(WorkshopVisit, WorkshopVisit.visit_id == ValveTestRecord.visit_id)
+        .where(ValveTestRecord.test_id.not_in(ingested_test_ids_subq))
+    )
     if since_utc is not None:
-        valves_stmt = valves_stmt.where(Valve.updated_at >= since_utc)
-        passports_stmt = passports_stmt.where(DigitalValvePassport.created_at >= since_utc)
-        visits_stmt = visits_stmt.where(WorkshopVisit.created_at >= since_utc)
         tests_stmt = tests_stmt.where(WorkshopVisit.created_at >= since_utc)
-        preds_stmt = preds_stmt.where(AIPrediction.prediction_timestamp >= since_utc)
-        recs_stmt = recs_stmt.where(
-            MaintenanceRecommendation.recommendation_timestamp >= since_utc
+
+    unsynced_tests = list(session.scalars(tests_stmt).all())
+    if not unsynced_tests:
+        return {
+            "valves": [],
+            "passports": [],
+            "visits": [],
+            "test_records": [],
+            "ai_predictions": [],
+            "recommendations": [],
+            "twin_states": [],
+            "failure_records": [],
+        }
+
+    unsynced_test_ids = {t.test_id for t in unsynced_tests}
+    unsynced_test_id_strs = {str(tid) for tid in unsynced_test_ids}
+    unsynced_visit_ids = {t.visit_id for t in unsynced_tests}
+    unsynced_visit_id_strs = {str(vid) for vid in unsynced_visit_ids}
+
+    visits = list(
+        session.scalars(
+            select(WorkshopVisit).where(WorkshopVisit.visit_id.in_(unsynced_visit_ids))
+        ).all()
+    )
+    unsynced_valve_ids = {w.valve_id for w in visits}
+
+    valves = list(
+        session.scalars(
+            select(Valve).where(Valve.valve_id.in_(unsynced_valve_ids))
+        ).all()
+    )
+    passports = list(
+        session.scalars(
+            select(DigitalValvePassport).where(
+                DigitalValvePassport.valve_id.in_(unsynced_valve_ids)
+            )
+        ).all()
+    )
+
+    candidate_preds = list(
+        session.scalars(
+            select(AIPrediction).where(AIPrediction.valve_id.in_(unsynced_valve_ids))
+        ).all()
+    )
+    ai_predictions = [
+        p
+        for p in candidate_preds
+        if isinstance(p.input_data_reference, dict)
+        and (
+            str(p.input_data_reference.get("test_id")) in unsynced_test_id_strs
+            or str(p.input_data_reference.get("visit_id")) in unsynced_visit_id_strs
         )
-        twins_stmt = twins_stmt.where(DigitalTwinState.updated_at >= since_utc)
-        failures_stmt = failures_stmt.where(FailureRecord.detected_at >= since_utc)
+    ]
+
+    recommendations = list(
+        session.scalars(
+            select(MaintenanceRecommendation).where(
+                MaintenanceRecommendation.visit_id.in_(unsynced_visit_ids)
+            )
+        ).all()
+    )
+    twin_states = list(
+        session.scalars(
+            select(DigitalTwinState).where(
+                DigitalTwinState.valve_id.in_(unsynced_valve_ids)
+            )
+        ).all()
+    )
+    failure_records = list(
+        session.scalars(
+            select(FailureRecord).where(FailureRecord.test_id.in_(unsynced_test_ids))
+        ).all()
+    )
 
     return {
-        "valves": list(session.scalars(valves_stmt).all()),
-        "passports": list(session.scalars(passports_stmt).all()),
-        "visits": list(session.scalars(visits_stmt).all()),
-        "test_records": list(session.scalars(tests_stmt).all()),
-        "ai_predictions": list(session.scalars(preds_stmt).all()),
-        "recommendations": list(session.scalars(recs_stmt).all()),
-        "twin_states": list(session.scalars(twins_stmt).all()),
-        "failure_records": list(session.scalars(failures_stmt).all()),
+        "valves": valves,
+        "passports": passports,
+        "visits": visits,
+        "test_records": unsynced_tests,
+        "ai_predictions": ai_predictions,
+        "recommendations": recommendations,
+        "twin_states": twin_states,
+        "failure_records": failure_records,
     }
+
+
+def _prune_stale_pending_logs(session: Session, current_total_records: int) -> None:
+    """Remove orphaned or duplicate PENDING upload logs so only at most one valid PENDING log exists."""
+    pending_logs = list(
+        session.scalars(
+            select(SyncLog)
+            .where(
+                SyncLog.sync_direction == "UPLOAD",
+                SyncLog.sync_status == "PENDING",
+            )
+            .order_by(SyncLog.sync_started_at.desc())
+        ).all()
+    )
+    if current_total_records == 0:
+        for log in pending_logs:
+            session.delete(log)
+    elif len(pending_logs) > 1:
+        for extra_log in pending_logs[1:]:
+            session.delete(extra_log)
 
 
 def get_sync_status(session: Session) -> SyncStatusResponse:
@@ -183,8 +270,12 @@ def get_sync_status(session: Session) -> SyncStatusResponse:
     )
 
     last_upload_utc = _ensure_utc(last_upload)
-    delta_rows = _collect_delta_rows(session, last_upload_utc)
+    delta_rows = _collect_delta_rows(session, None)
     pending_counts = {key: len(items) for key, items in delta_rows.items()}
+    total_pending = sum(pending_counts.values())
+
+    _prune_stale_pending_logs(session, total_pending)
+    lineage = get_dataset_and_model_lineage(session)
 
     recent_logs = list(
         session.scalars(
@@ -213,6 +304,7 @@ def get_sync_status(session: Session) -> SyncStatusResponse:
             )
             for log in recent_logs
         ],
+        **lineage,
     )
 
 
@@ -221,25 +313,13 @@ def export_delta_bundle(
     *,
     since: datetime | None = None,
 ) -> SyncExportBundle:
-    """Package new/modified edge records into a JSON bundle for the Tablet PWA to ferry to Cloud."""
+    """Package ONLY newly tested valve records into a JSON bundle for the Tablet PWA to ferry to Cloud."""
     now_utc = datetime.now(timezone.utc)
     jetson_dev = _get_or_create_edge_device(
         session, device_name=JETSON_DEVICE_NAME, device_type="Edge computer"
     )
 
     effective_since = _ensure_utc(since)
-    if effective_since is None:
-        last_completed = session.scalar(
-            select(SyncLog.sync_completed_at)
-            .where(
-                SyncLog.sync_direction == "UPLOAD",
-                SyncLog.sync_status == "COMPLETED",
-            )
-            .order_by(SyncLog.sync_completed_at.desc())
-            .limit(1)
-        )
-        effective_since = _ensure_utc(last_completed)
-
     raw_groups = _collect_delta_rows(session, effective_since)
     serialized_payload = {
         key: [_serialize_row(item) for item in items]
@@ -248,19 +328,43 @@ def export_delta_bundle(
     counts = {key: len(rows) for key, rows in serialized_payload.items()}
     total_records = sum(counts.values())
 
-    batch_id = uuid4()
-    if total_records > 0:
-        sync_log = SyncLog(
-            sync_id=batch_id,
-            sync_direction="UPLOAD",
-            sync_started_at=now_utc,
-            records_processed=total_records,
-            records_succeeded=0,
-            records_failed=0,
-            sync_status="PENDING",
-            edge_device_id=jetson_dev.device_id,
+    _prune_stale_pending_logs(session, total_records)
+
+    existing_pending = session.scalar(
+        select(SyncLog)
+        .where(
+            SyncLog.sync_direction == "UPLOAD",
+            SyncLog.sync_status == "PENDING",
         )
-        session.add(sync_log)
+        .order_by(SyncLog.sync_started_at.desc())
+        .limit(1)
+    )
+
+    exported_test_ids = [str(t.test_id) for t in raw_groups["test_records"]]
+    if total_records > 0:
+        if existing_pending is not None:
+            batch_id = existing_pending.sync_id
+            existing_pending.sync_started_at = now_utc
+            existing_pending.records_processed = total_records
+            existing_pending.edge_device_id = jetson_dev.device_id
+            existing_pending.error_details = {"exported_test_ids": exported_test_ids}
+        else:
+            batch_id = uuid4()
+            sync_log = SyncLog(
+                sync_id=batch_id,
+                sync_direction="UPLOAD",
+                sync_started_at=now_utc,
+                records_processed=total_records,
+                records_succeeded=0,
+                records_failed=0,
+                sync_status="PENDING",
+                edge_device_id=jetson_dev.device_id,
+                error_details={"exported_test_ids": exported_test_ids},
+            )
+            session.add(sync_log)
+    else:
+        batch_id = uuid4()
+
     session.commit()
 
     return SyncExportBundle(
@@ -279,7 +383,7 @@ def acknowledge_sync_batch(
     session: Session,
     req: SyncAckRequest,
 ) -> SyncAckResponse:
-    """Record cloud receipt returned by the Tablet after uploading an export bundle."""
+    """Record cloud receipt returned by the Tablet, append newly tested valves to a new Dataset copy, and retrain AI models."""
     now_utc = datetime.now(timezone.utc)
     sync_log = session.get(SyncLog, req.sync_id)
     if sync_log is None:
@@ -294,6 +398,20 @@ def acknowledge_sync_batch(
         )
         sync_log.edge_device_id = tablet.device_id
 
+    exported_test_ids: list[UUID] | None = None
+    if isinstance(sync_log.error_details, dict) and isinstance(
+        sync_log.error_details.get("exported_test_ids"), list
+    ):
+        exported_test_ids = [
+            UUID(str(tid)) for tid in sync_log.error_details["exported_test_ids"]
+        ]
+
+    retrain_summary = None
+    if req.sync_status == "COMPLETED":
+        retrain_summary = ingest_synced_tests_and_retrain(
+            session, test_ids=exported_test_ids
+        )
+
     sync_log.sync_status = req.sync_status
     sync_log.sync_completed_at = now_utc
     sync_log.cloud_reference = req.cloud_reference
@@ -302,7 +420,18 @@ def acknowledge_sync_batch(
         sync_log.records_succeeded = req.records_succeeded
     elif req.sync_status == "COMPLETED":
         sync_log.records_succeeded = sync_log.records_processed or 0
-    sync_log.error_details = req.error_details
+
+    if retrain_summary is not None and retrain_summary.retrained:
+        sync_log.error_details = {
+            **(req.error_details or {}),
+            "previous_dataset_version": retrain_summary.previous_dataset_version,
+            "new_dataset_version": retrain_summary.new_dataset_version,
+            "previous_model_version": retrain_summary.previous_model_version,
+            "new_model_version": retrain_summary.new_model_version,
+            "ingested_test_count": retrain_summary.ingested_test_count,
+        }
+    else:
+        sync_log.error_details = req.error_details
 
     session.commit()
     return SyncAckResponse(
@@ -310,6 +439,21 @@ def acknowledge_sync_batch(
         sync_status=sync_log.sync_status or req.sync_status,
         sync_completed_at=now_utc,
         cloud_reference=sync_log.cloud_reference,
+        new_dataset_version=(
+            retrain_summary.new_dataset_version if retrain_summary else None
+        ),
+        previous_dataset_version=(
+            retrain_summary.previous_dataset_version if retrain_summary else None
+        ),
+        new_model_version=(
+            retrain_summary.new_model_version if retrain_summary else None
+        ),
+        previous_model_version=(
+            retrain_summary.previous_model_version if retrain_summary else None
+        ),
+        retrained_models_count=(
+            retrain_summary.retrained_models_count if retrain_summary else 0
+        ),
     )
 
 
