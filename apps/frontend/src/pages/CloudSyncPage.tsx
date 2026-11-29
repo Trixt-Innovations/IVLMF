@@ -39,6 +39,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
   const [imports, setImports] = useState<PendingCloudImport[]>([]);
 
   const [busyStep, setBusyStep] = useState<1 | 2 | 3 | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const loadLocalQueues = useCallback(async () => {
     try {
@@ -142,15 +143,9 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     if (acks.length === 0 && imports.length === 0) return;
     setBusyStep(3);
     try {
-      let latestDatasetVer: string | null = null;
-      let latestModelVer: string | null = null;
       for (const ack of acks) {
-        const res = await sendSyncAckToJetson(ack.ackPayload);
+        await sendSyncAckToJetson(ack.ackPayload);
         await clearDeliveredJetsonAck(ack.syncId);
-        if (res.new_dataset_version && res.retrained_models_count && res.retrained_models_count > 0) {
-          latestDatasetVer = res.new_dataset_version;
-          latestModelVer = res.new_model_version ?? null;
-        }
       }
       for (const imp of imports) {
         await sendCloudImportToJetson({
@@ -161,13 +156,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         await clearDeliveredCloudImport(imp.id);
       }
       await loadJetsonStatus();
-      if (latestDatasetVer && latestModelVer) {
-        toast.success(
-          `Dataset ${latestDatasetVer} saved & Model ${latestModelVer} retrained (old versions archived)`,
-        );
-      } else {
-        toast.success('Delivered sync receipts to Jetson');
-      }
+      toast.success('Confirmed sync on Jetson');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to deliver to Jetson');
     } finally {
@@ -189,6 +178,79 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
   };
 
   const step3Count = acks.length + imports.length;
+  const isHistoryLoading = loadingJetsonStatus || loadingLocalQueues;
+
+  // Build unified Sync History rows (Timestamp, Valves Involved, Status: Pulled | Uploaded | Confirmed)
+  const ackIds = new Set(acks.map((a) => a.syncId));
+  const localUploadMap = new Map(uploads.map((u) => [u.syncId, u]));
+  const historyMap = new Map<
+    string,
+    {
+      id: string;
+      rawTimestamp: string;
+      valvesCount: number;
+      status: 'Pulled' | 'Uploaded' | 'Confirmed';
+    }
+  >();
+
+  for (const u of uploads) {
+    const vCount =
+      u.bundle.counts?.valves ??
+      (Array.isArray(u.bundle.payload?.valves) ? u.bundle.payload.valves.length : 1);
+    const st: 'Pulled' | 'Uploaded' =
+      u.status === 'UPLOADED_AWAITING_JETSON_ACK' || ackIds.has(u.syncId)
+        ? 'Uploaded'
+        : 'Pulled';
+    historyMap.set(u.syncId, {
+      id: u.syncId,
+      rawTimestamp: u.exportedAt,
+      valvesCount: vCount,
+      status: st,
+    });
+  }
+
+  for (const log of jetsonSync?.recent_sync_logs ?? []) {
+    const localU = localUploadMap.get(log.sync_id);
+    const localValves =
+      localU?.bundle.counts?.valves ??
+      (Array.isArray(localU?.bundle.payload?.valves)
+        ? localU.bundle.payload.valves.length
+        : undefined);
+    const vCount =
+      localValves ??
+      (typeof log.valves_count === 'number' && log.valves_count > 0
+        ? log.valves_count
+        : (log.records_processed ?? 0) > 0
+          ? 1
+          : 0);
+
+    let st: 'Pulled' | 'Uploaded' | 'Confirmed' = 'Pulled';
+    if (log.sync_status === 'COMPLETED') {
+      st = 'Confirmed';
+    } else if (
+      ackIds.has(log.sync_id) ||
+      localU?.status === 'UPLOADED_AWAITING_JETSON_ACK'
+    ) {
+      st = 'Uploaded';
+    }
+
+    const ts =
+      log.sync_completed_at ??
+      log.sync_started_at ??
+      localU?.exportedAt ??
+      new Date().toISOString();
+
+    historyMap.set(log.sync_id, {
+      id: log.sync_id,
+      rawTimestamp: ts,
+      valvesCount: vCount,
+      status: st,
+    });
+  }
+
+  const syncHistoryRows = Array.from(historyMap.values()).sort((a, b) =>
+    b.rawTimestamp.localeCompare(a.rawTimestamp),
+  );
 
   return (
     <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
@@ -301,147 +363,108 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
             onClick={() => void handleDeliverToJetson()}
             className="w-full"
           >
-            {busyStep === 3 ? 'Retraining & Saving...' : 'Confirm on Jetson'}
+            {busyStep === 3 ? 'Confirming...' : 'Confirm on Jetson'}
           </Button>
         </div>
       </div>
 
-      {/* Active & Archived Dataset / Model Version Lineage */}
-      {loadingJetsonStatus || busyStep === 3 ? (
-        <div
-          role="status"
-          aria-label="Loading dataset and model version lineage"
-          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse"
+      {/* Collapsible Dropdown Table: Sync History */}
+      <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm overflow-hidden">
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen((prev) => !prev)}
+          className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-zinc-50/70 dark:hover:bg-zinc-800/40 transition-colors cursor-pointer"
         >
-          <div className="flex items-center gap-6">
-            <div className="h-4 w-44 rounded bg-zinc-200/80 dark:bg-zinc-800" />
-            <div className="h-4 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
+          <div className="flex items-center gap-2.5">
+            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              Sync History
+            </span>
+            {isHistoryLoading ? (
+              <span className="h-4 w-7 rounded-full bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+            ) : (
+              <span className="text-xs px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-500">
+                {syncHistoryRows.length}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-6">
-            <div className="h-4 w-32 rounded bg-zinc-200/80 dark:bg-zinc-800" />
-            <div className="h-4 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
-          </div>
-        </div>
-      ) : (
-        jetsonSync && (
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <div>
-                <span className="text-zinc-500">Active Dataset: </span>
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  IVLMF_TRIXT {jetsonSync.active_dataset_version ?? 'v2'}
-                </span>
-                {typeof jetsonSync.active_dataset_item_count === 'number' &&
-                  jetsonSync.active_dataset_item_count > 0 && (
-                    <span className="text-zinc-500">
-                      {' '}
-                      ({jetsonSync.active_dataset_item_count} tests)
-                    </span>
-                  )}
-              </div>
-              <div>
-                <span className="text-zinc-500">Stored Dataset Copies: </span>
-                <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                  {jetsonSync.archived_dataset_versions &&
-                  jetsonSync.archived_dataset_versions.length > 0
-                    ? jetsonSync.archived_dataset_versions.join(', ')
-                    : 'None yet'}
-                </span>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <div>
-                <span className="text-zinc-500">Active AI Model: </span>
-                <span className="font-semibold text-[#DC3545]">
-                  {jetsonSync.active_model_version ?? 'v1'}
-                </span>
-              </div>
-              <div>
-                <span className="text-zinc-500">Stored Model Copies: </span>
-                <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                  {jetsonSync.archived_model_versions &&
-                  jetsonSync.archived_model_versions.length > 0
-                    ? jetsonSync.archived_model_versions.join(', ')
-                    : 'None yet'}
-                </span>
-              </div>
-            </div>
-          </div>
-        )
-      )}
+          <span className="text-xs font-medium text-zinc-500">
+            {historyOpen ? 'Hide ▴' : 'Show ▾'}
+          </span>
+        </button>
 
-      {/* Recent Jetson Sync Logs */}
-      {loadingJetsonStatus ? (
-        <div
-          role="status"
-          aria-label="Loading recent sync history"
-          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 p-6 space-y-4 animate-pulse"
-        >
-          <div className="h-4 w-36 rounded bg-zinc-200 dark:bg-zinc-800" />
-          <div className="space-y-2.5 pt-2">
-            {[0, 1, 2].map((idx) => (
+        {historyOpen && (
+          <div className="px-6 pb-6 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+            {isHistoryLoading ? (
               <div
-                key={idx}
-                className="h-9 w-full rounded-lg bg-zinc-100 dark:bg-zinc-800/60"
-              />
-            ))}
-          </div>
-        </div>
-      ) : (
-        jetsonSync &&
-        jetsonSync.recent_sync_logs.length > 0 && (
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby={tableCaptionId}
-            className="ivlmf-table-wrap"
-          >
-            <table className="text-left text-sm">
-              <caption
-                id={tableCaptionId}
-                className="text-left text-sm font-semibold pb-4 text-zinc-900 dark:text-zinc-100"
+                role="status"
+                aria-label="Loading sync history"
+                aria-busy="true"
+                className="space-y-2.5 pt-2 animate-pulse"
               >
-                Recent Sync History
-              </caption>
-              <thead className="bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-500">
-                <tr>
-                  <th className="py-2.5 px-3 font-medium">Direction</th>
-                  <th className="py-2.5 px-3 font-medium">Status</th>
-                  <th className="py-2.5 px-3 font-medium">Records</th>
-                  <th className="py-2.5 px-3 font-medium">Cloud Reference</th>
-                  <th className="py-2.5 px-3 font-medium">Completed</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs">
-                {jetsonSync.recent_sync_logs.map((log) => (
-                  <tr key={log.sync_id}>
-                    <th scope="row" className="py-3 px-3 font-semibold">
-                      {log.sync_direction ?? '—'}
-                    </th>
-                    <td data-label="Status" className="py-3 px-3">
-                      {log.sync_status ?? '—'}
-                    </td>
-                    <td data-label="Records" className="py-3 px-3">
-                      {log.records_succeeded ?? 0} / {log.records_processed ?? 0}
-                    </td>
-                    <td data-label="Cloud Reference" className="py-3 px-3 text-zinc-500">
-                      {log.cloud_reference ?? '—'}
-                    </td>
-                    <td data-label="Completed" className="py-3 px-3 text-zinc-500">
-                      {log.sync_completed_at
-                        ? log.sync_completed_at.slice(0, 16).replace('T', ' ')
-                        : 'Pending'}
-                    </td>
-                  </tr>
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-3 gap-4 py-2.5 px-3 rounded-lg bg-zinc-100/80 dark:bg-zinc-800/50"
+                  >
+                    <div className="h-3.5 w-32 rounded bg-zinc-200 dark:bg-zinc-700" />
+                    <div className="h-3.5 w-16 rounded bg-zinc-200 dark:bg-zinc-700" />
+                    <div className="h-3.5 w-20 rounded bg-zinc-200 dark:bg-zinc-700" />
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            ) : syncHistoryRows.length > 0 ? (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby={tableCaptionId}
+                className="ivlmf-table-wrap"
+              >
+                <table className="text-left text-sm">
+                  <caption id={tableCaptionId} className="sr-only">
+                    Sync History
+                  </caption>
+                  <thead className="bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-500">
+                    <tr>
+                      <th className="py-2.5 px-3 font-medium">Timestamp</th>
+                      <th className="py-2.5 px-3 font-medium">Valves</th>
+                      <th className="py-2.5 px-3 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs">
+                    {syncHistoryRows.map((row) => (
+                      <tr key={row.id}>
+                        <th scope="row" className="py-3 px-3 font-medium text-zinc-700 dark:text-zinc-300">
+                          {row.rawTimestamp.slice(0, 16).replace('T', ' ')}
+                        </th>
+                        <td data-label="Valves" className="py-3 px-3">
+                          {row.valvesCount} {row.valvesCount === 1 ? 'valve' : 'valves'}
+                        </td>
+                        <td data-label="Status" className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                              row.status === 'Confirmed'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : row.status === 'Uploaded'
+                                  ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-500 py-4 text-center">No sync history yet.</p>
+            )}
           </div>
-        </div>
-        )
-      )}
+        )}
+      </div>
     </div>
   );
 }
