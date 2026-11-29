@@ -55,13 +55,13 @@ def prepare_tensors(
     return combined.to_numpy(dtype=np.float32), cat_vocab
 
 
-def train_and_export_nano(
-    excel_path: str = "REFINED_IVLMF_DATASET_TRIXT.xlsx",
-    out_dir: str = "artifacts/jetson_pytorch",
+def train_and_export_nano_from_dataframe(
+    df_in: pd.DataFrame,
+    out_dir: str | Path = "artifacts/jetson_pytorch",
     epochs: int = 80,
     batch_size: int = 32,
-) -> None:
-    df = clean_dataset(excel_path)
+) -> Dict[str, float]:
+    df = df_in.copy()
     target_dir = Path(out_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -179,11 +179,26 @@ def train_and_export_nano(
         str(target_dir / "health_index_nano.onnx"),
         input_names=["features"],
         output_names=["health_index"],
+        dynamic_axes={"features": {0: "batch"}, "health_index": {0: "batch"}},
         opset_version=17,
     )
 
+    return {"mae": round(mae, 4), "train_rows": int(len(train_df)), "test_rows": int(len(test_df))}
+
+
+def train_and_export_nano(
+    excel_path: str = "REFINED_IVLMF_DATASET_TRIXT.xlsx",
+    out_dir: str = "artifacts/jetson_pytorch",
+    epochs: int = 80,
+    batch_size: int = 32,
+) -> None:
+    df = clean_dataset(excel_path)
+    target_dir = Path(out_dir)
+    metrics = train_and_export_nano_from_dataframe(
+        df, out_dir=target_dir, epochs=epochs, batch_size=batch_size
+    )
     print(
-        f"PyTorch Test MAE: {mae:.4f} | Saved .pt, .onnx, and preprocess.json to {target_dir.resolve()}"
+        f"PyTorch Test MAE: {metrics['mae']:.4f} | Saved .pt, .onnx, and preprocess.json to {target_dir.resolve()}"
     )
 
 
