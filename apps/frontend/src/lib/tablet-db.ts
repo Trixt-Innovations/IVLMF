@@ -147,13 +147,28 @@ export async function listCachedPassports(limit = 20): Promise<CachedPassportRec
 }
 
 export async function stageExportBundleForCloud(bundle: SyncExportBundle): Promise<void> {
-  await tabletDb.pendingUploads.put({
-    syncId: bundle.sync_id,
-    exportedAt: bundle.exported_at,
-    totalRecords: bundle.total_records,
-    status: 'READY_FOR_CLOUD',
-    cloudReference: null,
-    bundle,
+  await tabletDb.transaction('rw', tabletDb.pendingUploads, async () => {
+    const existingReady = await tabletDb.pendingUploads
+      .where('status')
+      .equals('READY_FOR_CLOUD')
+      .toArray();
+    for (const item of existingReady) {
+      if (
+        item.syncId !== bundle.sync_id &&
+        item.bundle.source_device_name === bundle.source_device_name
+      ) {
+        await tabletDb.pendingUploads.delete(item.syncId);
+      }
+    }
+
+    await tabletDb.pendingUploads.put({
+      syncId: bundle.sync_id,
+      exportedAt: bundle.exported_at,
+      totalRecords: bundle.total_records,
+      status: 'READY_FOR_CLOUD',
+      cloudReference: null,
+      bundle,
+    });
   });
   notifyTabletDbChanged();
 }
@@ -195,11 +210,13 @@ export async function clearDeliveredJetsonAck(syncId: string): Promise<void> {
 }
 
 export async function listPendingUploads(): Promise<PendingUploadBundle[]> {
-  // Automatically prune any legacy 0-record bundles staged when DB was empty
-  const zeroItems = await tabletDb.pendingUploads.filter((u) => u.totalRecords === 0).toArray();
-  if (zeroItems.length > 0) {
+  // Automatically prune legacy 0-record or full-seed (>3000 records) bundles staged before incremental-only fix
+  const staleItems = await tabletDb.pendingUploads
+    .filter((u) => u.totalRecords === 0 || u.totalRecords >= 3000)
+    .toArray();
+  if (staleItems.length > 0) {
     await tabletDb.transaction('rw', tabletDb.pendingUploads, tabletDb.pendingAcks, async () => {
-      for (const z of zeroItems) {
+      for (const z of staleItems) {
         await tabletDb.pendingUploads.delete(z.syncId);
         await tabletDb.pendingAcks.delete(z.syncId);
       }
