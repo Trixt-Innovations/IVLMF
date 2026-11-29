@@ -299,6 +299,12 @@ def get_sync_status(session: Session) -> SyncStatusResponse:
                 records_processed=log.records_processed,
                 records_succeeded=log.records_succeeded,
                 records_failed=log.records_failed,
+                valves_count=(
+                    int(log.error_details["valves_count"])
+                    if isinstance(log.error_details, dict)
+                    and log.error_details.get("valves_count") is not None
+                    else (1 if (log.records_processed or 0) > 0 else 0)
+                ),
                 sync_status=log.sync_status,
                 cloud_reference=log.cloud_reference,
             )
@@ -341,13 +347,17 @@ def export_delta_bundle(
     )
 
     exported_test_ids = [str(t.test_id) for t in raw_groups["test_records"]]
+    valves_count = len(raw_groups["valves"])
     if total_records > 0:
         if existing_pending is not None:
             batch_id = existing_pending.sync_id
             existing_pending.sync_started_at = now_utc
             existing_pending.records_processed = total_records
             existing_pending.edge_device_id = jetson_dev.device_id
-            existing_pending.error_details = {"exported_test_ids": exported_test_ids}
+            existing_pending.error_details = {
+                "exported_test_ids": exported_test_ids,
+                "valves_count": valves_count,
+            }
         else:
             batch_id = uuid4()
             sync_log = SyncLog(
@@ -359,7 +369,10 @@ def export_delta_bundle(
                 records_failed=0,
                 sync_status="PENDING",
                 edge_device_id=jetson_dev.device_id,
-                error_details={"exported_test_ids": exported_test_ids},
+                error_details={
+                    "exported_test_ids": exported_test_ids,
+                    "valves_count": valves_count,
+                },
             )
             session.add(sync_log)
     else:
@@ -421,9 +434,16 @@ def acknowledge_sync_batch(
     elif req.sync_status == "COMPLETED":
         sync_log.records_succeeded = sync_log.records_processed or 0
 
+    prev_valves_count = (
+        int(sync_log.error_details["valves_count"])
+        if isinstance(sync_log.error_details, dict)
+        and sync_log.error_details.get("valves_count") is not None
+        else 1
+    )
     if retrain_summary is not None and retrain_summary.retrained:
         sync_log.error_details = {
             **(req.error_details or {}),
+            "valves_count": prev_valves_count,
             "previous_dataset_version": retrain_summary.previous_dataset_version,
             "new_dataset_version": retrain_summary.new_dataset_version,
             "previous_model_version": retrain_summary.previous_model_version,
@@ -431,7 +451,10 @@ def acknowledge_sync_batch(
             "ingested_test_count": retrain_summary.ingested_test_count,
         }
     else:
-        sync_log.error_details = req.error_details
+        sync_log.error_details = {
+            **(req.error_details or {}),
+            "valves_count": prev_valves_count,
+        }
 
     session.commit()
     return SyncAckResponse(
