@@ -300,6 +300,11 @@ class SyncStatusResponse(BaseModel):
     last_completed_download_at: datetime | None = None
     pending_changes_since_last_upload: dict[str, int]
     recent_sync_logs: list[SyncLogOut]
+    active_dataset_version: str | None = None
+    active_dataset_item_count: int = 0
+    archived_dataset_versions: list[str] = Field(default_factory=list)
+    active_model_version: str | None = None
+    archived_model_versions: list[str] = Field(default_factory=list)
 
 
 class SyncExportBundle(BaseModel):
@@ -332,6 +337,11 @@ class SyncAckResponse(BaseModel):
     sync_status: str
     sync_completed_at: datetime
     cloud_reference: str | None = None
+    new_dataset_version: str | None = None
+    previous_dataset_version: str | None = None
+    new_model_version: str | None = None
+    previous_model_version: str | None = None
+    retrained_models_count: int = 0
 
 
 class SyncImportRequest(BaseModel):
