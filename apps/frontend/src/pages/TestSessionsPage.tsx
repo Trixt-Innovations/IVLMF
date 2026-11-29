@@ -130,7 +130,7 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
               }}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
                 <span className="text-xs font-medium text-zinc-500">Fused Health</span>
                 <div className="text-3xl font-semibold">
@@ -139,6 +139,27 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
                 <p className="text-xs text-zinc-500">
                   ONNX {(preview.health_index_onnx * 100).toFixed(1)}% · GBDT{' '}
                   {(preview.health_index_gbdt * 100).toFixed(1)}%
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+                <span className="text-xs font-medium text-zinc-500">Remaining Useful Life</span>
+                <div
+                  className={`text-3xl font-semibold ${
+                    (preview.rul?.predicted_rul_days ?? 0) === 0
+                      ? 'text-[#DC3545]'
+                      : 'text-zinc-900 dark:text-zinc-100'
+                  }`}
+                >
+                  {preview.rul?.predicted_rul_days ?? 0}d{' '}
+                  <span className="text-sm font-normal text-zinc-500">
+                    (~{preview.rul?.predicted_rul_months ?? 0} mo)
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-500">
+                  {preview.rul
+                    ? `${preview.rul.confidence_level.toFixed(0)}% CI: ${preview.rul.lower_bound_days}–${preview.rul.upper_bound_days} days`
+                    : 'Provisional RUL'}
                 </p>
               </div>
 
