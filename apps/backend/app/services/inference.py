@@ -22,10 +22,12 @@ from sqlalchemy.orm import Session
 from app.models import (
     AIModel,
     AIPrediction,
+    DegradationAssessment,
     DigitalTwinHistory,
     DigitalTwinState,
     FailureRecord,
     MaintenanceRecommendation,
+    RULPrediction,
     Valve,
     ValveTestRecord,
     WorkshopVisit,
@@ -83,8 +85,22 @@ class RecommendationSummary:
 
 
 @dataclass(frozen=True)
+class RULSummary:
+    predicted_rul_days: int
+    predicted_rul_months: float
+    lower_bound_days: int
+    upper_bound_days: int
+    confidence_level: float
+    degradation_rate_per_day: float
+    degradation_indicator: float
+    failure_threshold_hi: float
+    validity_status: str
+    failure_criterion: str
+
+
+@dataclass(frozen=True)
 class InferenceResult:
-    """Unified Edge AI output across ONNX Nano MLP + scikit-learn models."""
+    """Unified Edge AI output across ONNX Nano MLP + scikit-learn models + Hybrid RUL."""
 
     health_index_onnx: float
     health_index_gbdt: float
@@ -101,6 +117,7 @@ class InferenceResult:
     inference_latency_ms: float
     engineered_features: dict[str, Any]
     recommendation: RecommendationSummary
+    rul: RULSummary
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -192,6 +209,85 @@ def derive_recommendation(
             f"(health index {fused_health_index:.3f}, next-visit failure risk {next_visit_failure_prob:.1%}). "
             "Cleared for standard service interval."
         ),
+    )
+
+
+def derive_rul_prediction(
+    *,
+    fused_health_index: float,
+    predicted_condition: str,
+    next_visit_failure_prob: float,
+    is_anomaly: bool,
+    is_cold_start: bool,
+    features: dict[str, Any],
+) -> RULSummary:
+    """Compute Remaining Useful Life (RUL) in days/months with 90% confidence interval bounds."""
+    failure_threshold_hi = 0.45
+    degradation_indicator = round(max(0.0, 1.0 - fused_health_index), 6)
+    failure_criterion = (
+        "Health index < 0.45 or 1st pop set-pressure drift > 3% ASME/API tolerance"
+    )
+    validity_status = "PROVISIONAL" if is_cold_start else "VALID"
+    confidence_level = 85.0 if is_cold_start else 90.0
+
+    if predicted_condition == "FAILED" or fused_health_index <= failure_threshold_hi:
+        return RULSummary(
+            predicted_rul_days=0,
+            predicted_rul_months=0.0,
+            lower_bound_days=0,
+            upper_bound_days=0,
+            confidence_level=confidence_level,
+            degradation_rate_per_day=round(max(0.005, degradation_indicator / 30.0), 6),
+            degradation_indicator=degradation_indicator,
+            failure_threshold_hi=failure_threshold_hi,
+            validity_status=validity_status,
+            failure_criterion=failure_criterion,
+        )
+
+    health_margin = max(0.0, fused_health_index - failure_threshold_hi)
+    # Nominal 24-month (730-day) turnaround cycle from HI=0.99 down to failure threshold HI=0.45
+    base_daily_rate = 0.54 / 730.0
+
+    drift = features.get("abs_first_pop_drift_pct")
+    drift_val = (
+        0.0
+        if drift is None or (isinstance(drift, float) and math.isnan(drift))
+        else abs(float(drift))
+    )
+    creep = features.get("in_service_height_creep_mm")
+    creep_val = (
+        0.0
+        if creep is None or (isinstance(creep, float) and math.isnan(creep))
+        else abs(float(creep))
+    )
+
+    hazard_multiplier = (
+        1.0
+        + 2.0 * next_visit_failure_prob
+        + (0.50 if is_anomaly else 0.0)
+        + 0.35 * min(2.5, drift_val / 3.0)
+        + 0.25 * min(2.0, creep_val / 1.0)
+    )
+    daily_rate = round(base_daily_rate * hazard_multiplier, 6)
+    raw_days = health_margin / max(daily_rate, 1e-6)
+    rul_days = int(np.clip(round(raw_days), 15, 730))
+
+    spread = 0.28 if is_cold_start else 0.20
+    lower_days = max(1, int(round(rul_days * (1.0 - spread))))
+    upper_days = min(1095, int(round(rul_days * (1.0 + spread))))
+    rul_months = round(rul_days / 30.44, 1)
+
+    return RULSummary(
+        predicted_rul_days=rul_days,
+        predicted_rul_months=rul_months,
+        lower_bound_days=lower_days,
+        upper_bound_days=upper_days,
+        confidence_level=confidence_level,
+        degradation_rate_per_day=daily_rate,
+        degradation_indicator=degradation_indicator,
+        failure_threshold_hi=failure_threshold_hi,
+        validity_status=validity_status,
+        failure_criterion=failure_criterion,
     )
 
 
@@ -352,6 +448,14 @@ class EdgeInferenceEngine:
             is_anomaly=is_anomaly,
             features=feature_row,
         )
+        rul = derive_rul_prediction(
+            fused_health_index=fused_health,
+            predicted_condition=pred_condition,
+            next_visit_failure_prob=next_fail_prob,
+            is_anomaly=is_anomaly,
+            is_cold_start=is_cold_start,
+            features=feature_row,
+        )
 
         return InferenceResult(
             health_index_onnx=round(health_onnx, 4),
@@ -369,6 +473,7 @@ class EdgeInferenceEngine:
             inference_latency_ms=latency_ms,
             engineered_features=feature_row,
             recommendation=rec,
+            rul=rul,
         )
 
     def predict_for_valve_input(
@@ -576,6 +681,58 @@ def _persist_inference_for_visit_test(
     session.add_all([pred_onnx, pred_b, pred_c, pred_d, pred_anom])
     session.flush()
 
+    # 6. Degradation Assessment & Remaining Useful Life (RUL) Prediction
+    active_model_ver = models_map["onnx_health"].model_version or "v1"
+    degradation_row = DegradationAssessment(
+        assessment_id=uuid4(),
+        valve_id=valve.valve_id,
+        visit_id=visit.visit_id,
+        assessment_timestamp=now_utc,
+        physics_model_version=f"hybrid_rul_{active_model_ver}",
+        input_measurement_ids={
+            "visit_id": str(visit.visit_id),
+            "visit_number": visit.visit_number,
+            "test_id": str(test_rec.test_id),
+        },
+        degradation_indicator=_dec(inference.rul.degradation_indicator, 6),
+        predicted_degradation_rate=_dec(inference.rul.degradation_rate_per_day, 8),
+        uncertainty_estimate={
+            "lower_bound_days": inference.rul.lower_bound_days,
+            "upper_bound_days": inference.rul.upper_bound_days,
+            "confidence_level": inference.rul.confidence_level,
+        },
+        applicability_status=inference.rul.validity_status,
+        calculation_result={
+            "predicted_rul_days": inference.rul.predicted_rul_days,
+            "predicted_rul_months": inference.rul.predicted_rul_months,
+            "failure_threshold_hi": inference.rul.failure_threshold_hi,
+        },
+        data_origin=data_origin,
+        created_at=now_utc,
+    )
+    session.add(degradation_row)
+    session.flush()
+
+    rul_row = RULPrediction(
+        rul_prediction_id=uuid4(),
+        valve_id=valve.valve_id,
+        ai_prediction_id=pred_onnx.prediction_id,
+        degradation_assessment_id=degradation_row.assessment_id,
+        prediction_timestamp=now_utc,
+        predicted_rul_value=_dec(float(inference.rul.predicted_rul_days), 4),
+        rul_unit="DAYS",
+        prediction_horizon=_dec(730.0, 4),
+        failure_criterion=inference.rul.failure_criterion,
+        lower_uncertainty_bound=_dec(float(inference.rul.lower_bound_days), 4),
+        upper_uncertainty_bound=_dec(float(inference.rul.upper_bound_days), 4),
+        confidence_level=_dec(inference.rul.confidence_level, 2),
+        model_version=active_model_ver,
+        prediction_validity_status=inference.rul.validity_status,
+        data_origin=data_origin,
+    )
+    session.add(rul_row)
+    session.flush()
+
     base_date: date = (
         test_rec.test_date.astimezone(timezone.utc).date()
         if test_rec.test_date is not None
@@ -588,6 +745,7 @@ def _persist_inference_for_visit_test(
         valve_id=valve.valve_id,
         visit_id=visit.visit_id,
         prediction_id=pred_onnx.prediction_id,
+        degradation_assessment_id=degradation_row.assessment_id,
         recommendation_timestamp=now_utc,
         recommended_action=inference.recommendation.recommended_action,
         technical_justification=inference.recommendation.technical_justification,
@@ -628,6 +786,7 @@ def _persist_inference_for_visit_test(
                 last_visit_id=visit.visit_id,
                 last_test_id=test_rec.test_id,
                 latest_ai_prediction_id=pred_onnx.prediction_id,
+                latest_degradation_assessment_id=degradation_row.assessment_id,
                 state_version=twin_version,
                 state_source="FUSED",
                 updated_at=now_utc,
@@ -652,6 +811,7 @@ def _persist_inference_for_visit_test(
             twin.last_visit_id = visit.visit_id
             twin.last_test_id = test_rec.test_id
             twin.latest_ai_prediction_id = pred_onnx.prediction_id
+            twin.latest_degradation_assessment_id = degradation_row.assessment_id
             twin.state_version = twin_version
             twin.state_source = "FUSED"
             twin.updated_at = now_utc
@@ -668,6 +828,7 @@ def _persist_inference_for_visit_test(
                     "health_index_gbdt": inference.health_index_gbdt,
                     "predicted_condition": inference.predicted_condition,
                     "next_visit_failure_prob": inference.next_visit_failure_prob,
+                    "predicted_rul_days": inference.rul.predicted_rul_days,
                     "is_anomaly": inference.is_anomaly,
                     "visit_number": visit.visit_number,
                     "recommended_action": inference.recommendation.recommended_action,
@@ -974,7 +1135,12 @@ def ensure_predictions_for_existing_history(
             .order_by(AIPrediction.prediction_timestamp.desc())
         ).all()
     )
-    if existing_preds:
+    existing_ruls = list(
+        session.scalars(
+            select(RULPrediction).where(RULPrediction.valve_id == valve.valve_id)
+        ).all()
+    )
+    if existing_preds and existing_ruls:
         return existing_preds
 
     visits = list(
@@ -990,6 +1156,87 @@ def ensure_predictions_for_existing_history(
     inf_engine = engine or get_inference_engine()
     models_map = _ensure_registered_models(session)
     prev_ctx: PreviousVisitContext | None = None
+
+    if existing_preds and not existing_ruls:
+        # Backfill RULPrediction & DegradationAssessment for passports evaluated prior to RUL support
+        now_utc = datetime.now(timezone.utc)
+        active_model_ver = models_map["onnx_health"].model_version or "v1"
+        for visit in visits:
+            test_rec = session.scalar(
+                select(ValveTestRecord)
+                .where(ValveTestRecord.visit_id == visit.visit_id)
+                .order_by((ValveTestRecord.test_stage == "AS_FOUND").desc())
+                .limit(1)
+            )
+            if test_rec is None:
+                continue
+            bench_input = test_record_to_bench_input(valve, visit, test_rec)
+            inference = inf_engine.predict_for_valve_input(valve, bench_input, prev_ctx)
+            prev_ctx = context_from_feature_row(
+                inference.engineered_features, test_rec.test_date
+            )
+
+            matching_onnx = next(
+                (
+                    p
+                    for p in existing_preds
+                    if p.prediction_type == "health_index"
+                    and isinstance(p.input_data_reference, dict)
+                    and str(p.input_data_reference.get("visit_id")) == str(visit.visit_id)
+                    and "fused_health_index" in p.input_data_reference
+                ),
+                existing_preds[0],
+            )
+            deg_row = DegradationAssessment(
+                assessment_id=uuid4(),
+                valve_id=valve.valve_id,
+                visit_id=visit.visit_id,
+                assessment_timestamp=now_utc,
+                physics_model_version=f"hybrid_rul_{active_model_ver}",
+                input_measurement_ids={
+                    "visit_id": str(visit.visit_id),
+                    "visit_number": visit.visit_number,
+                    "test_id": str(test_rec.test_id),
+                },
+                degradation_indicator=_dec(inference.rul.degradation_indicator, 6),
+                predicted_degradation_rate=_dec(inference.rul.degradation_rate_per_day, 8),
+                uncertainty_estimate={
+                    "lower_bound_days": inference.rul.lower_bound_days,
+                    "upper_bound_days": inference.rul.upper_bound_days,
+                    "confidence_level": inference.rul.confidence_level,
+                },
+                applicability_status=inference.rul.validity_status,
+                calculation_result={
+                    "predicted_rul_days": inference.rul.predicted_rul_days,
+                    "predicted_rul_months": inference.rul.predicted_rul_months,
+                    "failure_threshold_hi": inference.rul.failure_threshold_hi,
+                },
+                data_origin=test_rec.data_origin or "REAL",
+                created_at=now_utc,
+            )
+            session.add(deg_row)
+            session.flush()
+            session.add(
+                RULPrediction(
+                    rul_prediction_id=uuid4(),
+                    valve_id=valve.valve_id,
+                    ai_prediction_id=matching_onnx.prediction_id,
+                    degradation_assessment_id=deg_row.assessment_id,
+                    prediction_timestamp=now_utc,
+                    predicted_rul_value=_dec(float(inference.rul.predicted_rul_days), 4),
+                    rul_unit="DAYS",
+                    prediction_horizon=_dec(730.0, 4),
+                    failure_criterion=inference.rul.failure_criterion,
+                    lower_uncertainty_bound=_dec(float(inference.rul.lower_bound_days), 4),
+                    upper_uncertainty_bound=_dec(float(inference.rul.upper_bound_days), 4),
+                    confidence_level=_dec(inference.rul.confidence_level, 2),
+                    model_version=active_model_ver,
+                    prediction_validity_status=inference.rul.validity_status,
+                    data_origin=test_rec.data_origin or "REAL",
+                )
+            )
+        session.flush()
+        return existing_preds
 
     for idx, visit in enumerate(visits):
         is_last = idx == (len(visits) - 1)
