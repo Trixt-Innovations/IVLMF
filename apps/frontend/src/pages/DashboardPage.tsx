@@ -21,19 +21,24 @@ export function DashboardPage() {
     totalPendingCourierItems: 0,
   });
   const [cachedList, setCachedList] = useState<CachedPassportRecord[]>([]);
+  const [loadingStorage, setLoadingStorage] = useState(true);
   const [quickCode, setQuickCode] = useState('');
   const [loadingLookup, setLoadingLookup] = useState(false);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
-      const [sum, items] = await Promise.all([
-        getTabletStorageSummary(),
-        listCachedPassports(6),
-      ]);
-      if (active) {
-        setStorage(sum);
-        setCachedList(items);
+      try {
+        const [sum, items] = await Promise.all([
+          getTabletStorageSummary(),
+          listCachedPassports(6),
+        ]);
+        if (active) {
+          setStorage(sum);
+          setCachedList(items);
+        }
+      } finally {
+        if (active) setLoadingStorage(false);
       }
     };
     void load();
@@ -83,7 +88,11 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
           <span className="text-xs font-medium text-zinc-500">Cached Valve Passports</span>
-          <div className="text-3xl font-semibold">{storage.cachedPassportCount}</div>
+          {loadingStorage ? (
+            <div className="h-9 w-16 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+          ) : (
+            <div className="text-3xl font-semibold">{storage.cachedPassportCount}</div>
+          )}
           <p className="text-xs text-zinc-500">Stored locally on tablet</p>
         </div>
 
@@ -91,17 +100,29 @@ export function DashboardPage() {
           <span className="text-xs font-medium text-zinc-500">Pending Cloud Sync</span>
           <div className="grid grid-cols-3 gap-3 pt-0.5">
             <div>
-              <div className="text-3xl font-semibold text-[#DC3545]">
-                {storage.pendingCloudUploads}
-              </div>
+              {loadingStorage ? (
+                <div className="h-9 w-12 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+              ) : (
+                <div className="text-3xl font-semibold text-[#DC3545]">
+                  {storage.pendingCloudUploads}
+                </div>
+              )}
               <div className="text-[11px] text-zinc-500 mt-0.5">Outbox</div>
             </div>
             <div>
-              <div className="text-3xl font-semibold">{storage.pendingJetsonAcks}</div>
+              {loadingStorage ? (
+                <div className="h-9 w-12 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+              ) : (
+                <div className="text-3xl font-semibold">{storage.pendingJetsonAcks}</div>
+              )}
               <div className="text-[11px] text-zinc-500 mt-0.5">Receipts</div>
             </div>
             <div>
-              <div className="text-3xl font-semibold">{storage.pendingJetsonImports}</div>
+              {loadingStorage ? (
+                <div className="h-9 w-12 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
+              ) : (
+                <div className="text-3xl font-semibold">{storage.pendingJetsonImports}</div>
+              )}
               <div className="text-[11px] text-zinc-500 mt-0.5">Imports</div>
             </div>
           </div>
@@ -128,26 +149,57 @@ export function DashboardPage() {
           </Button>
         </form>
 
-        {cachedList.length > 0 && (
+        {loadingLookup && (
+          <div
+            role="status"
+            aria-label="Looking up passport"
+            className="p-4 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/50 flex items-center justify-between animate-pulse"
+          >
+            <div className="space-y-2">
+              <div className="h-4 w-28 rounded bg-zinc-200 dark:bg-zinc-800" />
+              <div className="h-3 w-44 rounded bg-zinc-200/70 dark:bg-zinc-800/70" />
+            </div>
+            <div className="h-5 w-14 rounded bg-zinc-200 dark:bg-zinc-800" />
+          </div>
+        )}
+
+        {loadingStorage ? (
           <div className="pt-3 space-y-3 border-t border-zinc-100 dark:border-zinc-800/80">
-            <p className="text-xs font-medium text-zinc-500">Recent Passports</p>
+            <div className="h-3.5 w-28 rounded bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {cachedList.map((item) => (
-                <Link
-                  key={item.passportId}
-                  to={`/passports?code=${encodeURIComponent(item.passportNumber)}`}
-                  className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:border-[#DC3545]/60 bg-zinc-50/50 dark:bg-zinc-950/40 transition-colors"
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-950/40 animate-pulse"
                 >
-                  <span className="text-sm font-semibold">{item.valveTag}</span>
-                  <span className="text-xs text-zinc-500">
-                    {item.healthScore !== null
-                      ? `${(item.healthScore * 100).toFixed(0)}%`
-                      : 'New'}
-                  </span>
-                </Link>
+                  <div className="h-4 w-20 rounded bg-zinc-200 dark:bg-zinc-800" />
+                  <div className="h-3.5 w-10 rounded bg-zinc-200/70 dark:bg-zinc-800/70" />
+                </div>
               ))}
             </div>
           </div>
+        ) : (
+          cachedList.length > 0 && (
+            <div className="pt-3 space-y-3 border-t border-zinc-100 dark:border-zinc-800/80">
+              <p className="text-xs font-medium text-zinc-500">Recent Passports</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {cachedList.map((item) => (
+                  <Link
+                    key={item.passportId}
+                    to={`/passports?code=${encodeURIComponent(item.passportNumber)}`}
+                    className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:border-[#DC3545]/60 bg-zinc-50/50 dark:bg-zinc-950/40 transition-colors"
+                  >
+                    <span className="text-sm font-semibold">{item.valveTag}</span>
+                    <span className="text-xs text-zinc-500">
+                      {item.healthScore !== null
+                        ? `${(item.healthScore * 100).toFixed(0)}%`
+                        : 'New'}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )
         )}
       </div>
     </div>
