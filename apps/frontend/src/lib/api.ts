@@ -7,6 +7,7 @@ import type {
   PassportCreatePayload,
   PassportDetailResponse,
   SyncAckRequest,
+  SyncAckResponse,
   SyncExportBundle,
   SyncImportRequest,
   SyncStatusResponse,
@@ -141,10 +142,11 @@ export async function exportDeltaFromJetson(): Promise<SyncExportBundle> {
   return jetsonFetch<SyncExportBundle>('/api/sync/export', { timeoutMs: 12000 });
 }
 
-export async function sendSyncAckToJetson(payload: SyncAckRequest): Promise<void> {
-  await jetsonFetch('/api/sync/ack', {
+export async function sendSyncAckToJetson(payload: SyncAckRequest): Promise<SyncAckResponse> {
+  return jetsonFetch<SyncAckResponse>('/api/sync/ack', {
     method: 'POST',
     body: JSON.stringify(payload),
+    timeoutMs: 45000,
   });
 }
 
