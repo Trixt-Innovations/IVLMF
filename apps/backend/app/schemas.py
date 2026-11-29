@@ -169,6 +169,26 @@ class RecommendationOut(BaseModel):
     decision_comments: str | None = None
 
 
+class RULPredictionOut(BaseModel):
+    rul_prediction_id: UUID
+    valve_id: UUID
+    visit_id: UUID | None = None
+    visit_number: int | None = None
+    ai_prediction_id: UUID | None = None
+    degradation_assessment_id: UUID | None = None
+    prediction_timestamp: datetime | None = None
+    predicted_rul_days: int
+    predicted_rul_months: float
+    rul_unit: str = "DAYS"
+    lower_bound_days: int = 0
+    upper_bound_days: int = 0
+    confidence_level: float = 90.0
+    degradation_rate_per_day: float | None = None
+    failure_criterion: str
+    model_version: str
+    prediction_validity_status: str | None = None
+
+
 class PassportDetailResponse(BaseModel):
     valve: ValveSummary
     passport: PassportSummary
@@ -177,6 +197,7 @@ class PassportDetailResponse(BaseModel):
     twin_state: TwinStateSummary | None = None
     visits: list[VisitWithTestOut] = Field(default_factory=list)
     predictions: list[PredictionOut] = Field(default_factory=list)
+    rul_predictions: list[RULPredictionOut] = Field(default_factory=list)
     recommendations: list[RecommendationOut] = Field(default_factory=list)
 
 
@@ -238,6 +259,19 @@ class RecommendationSummaryOut(BaseModel):
     technical_justification: str
 
 
+class RULSummaryOut(BaseModel):
+    predicted_rul_days: int
+    predicted_rul_months: float
+    lower_bound_days: int
+    upper_bound_days: int
+    confidence_level: float
+    degradation_rate_per_day: float
+    degradation_indicator: float
+    failure_threshold_hi: float
+    validity_status: str
+    failure_criterion: str
+
+
 class InferenceResultOut(BaseModel):
     health_index_onnx: float
     health_index_gbdt: float
@@ -254,6 +288,7 @@ class InferenceResultOut(BaseModel):
     inference_latency_ms: float
     engineered_features: dict[str, Any]
     recommendation: RecommendationSummaryOut
+    rul: RULSummaryOut
 
 
 class VisitPredictionResponse(BaseModel):
@@ -289,6 +324,7 @@ class SyncLogOut(BaseModel):
     records_processed: int | None = None
     records_succeeded: int | None = None
     records_failed: int | None = None
+    valves_count: int = 0
     sync_status: str | None = None
     cloud_reference: str | None = None
 
