@@ -132,9 +132,15 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     if (acks.length === 0 && imports.length === 0) return;
     setBusyStep(3);
     try {
+      let latestDatasetVer: string | null = null;
+      let latestModelVer: string | null = null;
       for (const ack of acks) {
-        await sendSyncAckToJetson(ack.ackPayload);
+        const res = await sendSyncAckToJetson(ack.ackPayload);
         await clearDeliveredJetsonAck(ack.syncId);
+        if (res.new_dataset_version && res.retrained_models_count && res.retrained_models_count > 0) {
+          latestDatasetVer = res.new_dataset_version;
+          latestModelVer = res.new_model_version ?? null;
+        }
       }
       for (const imp of imports) {
         await sendCloudImportToJetson({
@@ -145,7 +151,13 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         await clearDeliveredCloudImport(imp.id);
       }
       await loadJetsonStatus();
-      toast.success('Delivered sync receipts to Jetson');
+      if (latestDatasetVer && latestModelVer) {
+        toast.success(
+          `Dataset ${latestDatasetVer} saved & Model ${latestModelVer} retrained (old versions archived)`,
+        );
+      } else {
+        toast.success('Delivered sync receipts to Jetson');
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to deliver to Jetson');
     } finally {
@@ -245,10 +257,58 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
             onClick={() => void handleDeliverToJetson()}
             className="w-full"
           >
-            {busyStep === 3 ? 'Delivering...' : 'Confirm on Jetson'}
+            {busyStep === 3 ? 'Retraining & Saving...' : 'Confirm on Jetson'}
           </Button>
         </div>
       </div>
+
+      {/* Active & Archived Dataset / Model Version Lineage */}
+      {jetsonSync && (
+        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div>
+              <span className="text-zinc-500">Active Dataset: </span>
+              <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                IVLMF_TRIXT {jetsonSync.active_dataset_version ?? 'v2'}
+              </span>
+              {typeof jetsonSync.active_dataset_item_count === 'number' &&
+                jetsonSync.active_dataset_item_count > 0 && (
+                  <span className="text-zinc-500">
+                    {' '}
+                    ({jetsonSync.active_dataset_item_count} tests)
+                  </span>
+                )}
+            </div>
+            <div>
+              <span className="text-zinc-500">Stored Dataset Copies: </span>
+              <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                {jetsonSync.archived_dataset_versions &&
+                jetsonSync.archived_dataset_versions.length > 0
+                  ? jetsonSync.archived_dataset_versions.join(', ')
+                  : 'None yet'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div>
+              <span className="text-zinc-500">Active AI Model: </span>
+              <span className="font-semibold text-[#DC3545]">
+                {jetsonSync.active_model_version ?? 'v1'}
+              </span>
+            </div>
+            <div>
+              <span className="text-zinc-500">Stored Model Copies: </span>
+              <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                {jetsonSync.archived_model_versions &&
+                jetsonSync.archived_model_versions.length > 0
+                  ? jetsonSync.archived_model_versions.join(', ')
+                  : 'None yet'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Recent Jetson Sync Logs */}
       {jetsonSync && jetsonSync.recent_sync_logs.length > 0 && (
