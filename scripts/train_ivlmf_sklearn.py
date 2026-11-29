@@ -22,17 +22,17 @@ from sklearn.model_selection import GroupShuffleSplit
 from clean_ivlmf_dataset import clean_dataset
 
 
-def train_sklearn_models(
-    excel_path: str = "REFINED_IVLMF_DATASET_TRIXT.xlsx",
-    artifact_dir: str = "artifacts/sklearn",
+def train_sklearn_from_dataframe(
+    df_in: pd.DataFrame,
+    artifact_dir: str | Path = "artifacts/sklearn",
 ) -> Dict[str, Any]:
-    df = clean_dataset(excel_path)
+    df = df_in.copy()
     out_dir = Path(artifact_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cat_cols = ["orifice_code", "make_norm"]
     for col in cat_cols:
-        df[col] = df[col].astype(str).astype("category")
+        df[col] = df[col].fillna("UNKNOWN").astype(str).astype("category")
 
     bench_features = [
         "inlet_size_in",
@@ -124,7 +124,6 @@ def train_sklearn_models(
     preds_b = model_b.predict(test_df[bench_features])
     preds_c = model_c.predict(test_df[bench_features])
     probs_d = model_d.predict_proba(test_d[model_d_features])[:, 1]
-    preds_d = (probs_d >= 0.5).astype(int)
     y_d = test_d["next_visit_failed"].astype(int)
 
     metrics = {
@@ -146,6 +145,15 @@ def train_sklearn_models(
     with open(out_dir / "metrics.json", "w", encoding="utf-8") as fh:
         json.dump(metrics, fh, indent=2)
 
+    return metrics
+
+
+def train_sklearn_models(
+    excel_path: str = "REFINED_IVLMF_DATASET_TRIXT.xlsx",
+    artifact_dir: str = "artifacts/sklearn",
+) -> Dict[str, Any]:
+    df = clean_dataset(excel_path)
+    metrics = train_sklearn_from_dataframe(df, artifact_dir=artifact_dir)
     print("Model B Test Macro F1:", round(metrics["model_b_test"]["macro avg"]["f1-score"], 4))
     print("Model C Test MAE / R2:", metrics["model_c_test"])
     print("Model D Test ROC-AUC / PR-AUC:", metrics["model_d_test"])
