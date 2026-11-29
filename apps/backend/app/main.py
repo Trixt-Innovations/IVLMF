@@ -14,10 +14,12 @@ from sqlalchemy.orm import Session
 
 from app.deps import get_ai_engine, get_db
 from app.models import (
+    DegradationAssessment,
     DigitalTwinState,
     DigitalValvePassport,
     EdgeDevice,
     MaintenanceRecommendation,
+    RULPrediction,
     SyncLog,
     Valve,
     ValveTestRecord,
@@ -37,6 +39,8 @@ from app.schemas import (
     RecommendationDecisionRequest,
     RecommendationOut,
     RecommendationSummaryOut,
+    RULPredictionOut,
+    RULSummaryOut,
     StatelessPredictRequest,
     SyncAckRequest,
     SyncAckResponse,
@@ -140,6 +144,18 @@ def _to_inference_out(res_obj: PersistedVisitPrediction) -> VisitPredictionRespo
                 risk_priority=inf.recommendation.risk_priority,
                 due_in_days=inf.recommendation.due_in_days,
                 technical_justification=inf.recommendation.technical_justification,
+            ),
+            rul=RULSummaryOut(
+                predicted_rul_days=inf.rul.predicted_rul_days,
+                predicted_rul_months=inf.rul.predicted_rul_months,
+                lower_bound_days=inf.rul.lower_bound_days,
+                upper_bound_days=inf.rul.upper_bound_days,
+                confidence_level=inf.rul.confidence_level,
+                degradation_rate_per_day=inf.rul.degradation_rate_per_day,
+                degradation_indicator=inf.rul.degradation_indicator,
+                failure_threshold_hi=inf.rul.failure_threshold_hi,
+                validity_status=inf.rul.validity_status,
+                failure_criterion=inf.rul.failure_criterion,
             ),
         ),
     )
@@ -320,6 +336,55 @@ def _build_passport_detail(
             .order_by(MaintenanceRecommendation.recommendation_timestamp.desc())
         ).all()
     )
+    rul_rows = list(
+        session.scalars(
+            select(RULPrediction)
+            .where(RULPrediction.valve_id == valve.valve_id)
+            .order_by(RULPrediction.prediction_timestamp.desc())
+        ).all()
+    )
+    deg_rows = {
+        d.assessment_id: d
+        for d in session.scalars(
+            select(DegradationAssessment).where(
+                DegradationAssessment.valve_id == valve.valve_id
+            )
+        ).all()
+    }
+    visit_num_by_id = {w.visit_id: w.visit_number for w in visits}
+    rul_out_list: list[RULPredictionOut] = []
+    for r_row in rul_rows:
+        deg = (
+            deg_rows.get(r_row.degradation_assessment_id)
+            if r_row.degradation_assessment_id
+            else None
+        )
+        v_id = deg.visit_id if deg is not None else None
+        v_num = visit_num_by_id.get(v_id) if v_id is not None else None
+        rul_days_int = int(round(_f(r_row.predicted_rul_value) or 0))
+        rul_out_list.append(
+            RULPredictionOut(
+                rul_prediction_id=r_row.rul_prediction_id,
+                valve_id=r_row.valve_id,
+                visit_id=v_id,
+                visit_number=v_num,
+                ai_prediction_id=r_row.ai_prediction_id,
+                degradation_assessment_id=r_row.degradation_assessment_id,
+                prediction_timestamp=r_row.prediction_timestamp,
+                predicted_rul_days=rul_days_int,
+                predicted_rul_months=round(rul_days_int / 30.44, 1),
+                rul_unit=r_row.rul_unit or "DAYS",
+                lower_bound_days=int(round(_f(r_row.lower_uncertainty_bound) or 0)),
+                upper_bound_days=int(round(_f(r_row.upper_uncertainty_bound) or 0)),
+                confidence_level=_f(r_row.confidence_level) or 90.0,
+                degradation_rate_per_day=(
+                    _f(deg.predicted_degradation_rate) if deg is not None else None
+                ),
+                failure_criterion=r_row.failure_criterion,
+                model_version=r_row.model_version,
+                prediction_validity_status=r_row.prediction_validity_status,
+            )
+        )
 
     return PassportDetailResponse(
         valve=ValveSummary(
@@ -386,6 +451,7 @@ def _build_passport_detail(
             )
             for p in preds
         ],
+        rul_predictions=rul_out_list,
         recommendations=[
             RecommendationOut(
                 recommendation_id=r.recommendation_id,
@@ -749,6 +815,18 @@ def stateless_predict_preview(
             risk_priority=inf.recommendation.risk_priority,
             due_in_days=inf.recommendation.due_in_days,
             technical_justification=inf.recommendation.technical_justification,
+        ),
+        rul=RULSummaryOut(
+            predicted_rul_days=inf.rul.predicted_rul_days,
+            predicted_rul_months=inf.rul.predicted_rul_months,
+            lower_bound_days=inf.rul.lower_bound_days,
+            upper_bound_days=inf.rul.upper_bound_days,
+            confidence_level=inf.rul.confidence_level,
+            degradation_rate_per_day=inf.rul.degradation_rate_per_day,
+            degradation_indicator=inf.rul.degradation_indicator,
+            failure_threshold_hi=inf.rul.failure_threshold_hi,
+            validity_status=inf.rul.validity_status,
+            failure_criterion=inf.rul.failure_criterion,
         ),
     )
 
