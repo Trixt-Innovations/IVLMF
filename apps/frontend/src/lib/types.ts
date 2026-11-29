@@ -160,6 +160,23 @@ export interface SyncStatusResponse {
     sync_status: string | null;
     cloud_reference: string | null;
   }>;
+  active_dataset_version?: string | null;
+  active_dataset_item_count?: number;
+  archived_dataset_versions?: string[];
+  active_model_version?: string | null;
+  archived_model_versions?: string[];
+}
+
+export interface SyncAckResponse {
+  sync_id: string;
+  sync_status: string;
+  sync_completed_at: string;
+  cloud_reference: string | null;
+  new_dataset_version?: string | null;
+  previous_dataset_version?: string | null;
+  new_model_version?: string | null;
+  previous_model_version?: string | null;
+  retrained_models_count?: number;
 }
 
 export interface SyncExportBundle {
