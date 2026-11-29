@@ -132,6 +132,39 @@ export interface RecommendationOut {
   decision_comments: string | null;
 }
 
+export interface RULPredictionOut {
+  rul_prediction_id: string;
+  valve_id: string;
+  visit_id: string | null;
+  visit_number: number | null;
+  ai_prediction_id: string | null;
+  degradation_assessment_id: string | null;
+  prediction_timestamp: string | null;
+  predicted_rul_days: number;
+  predicted_rul_months: number;
+  rul_unit: string;
+  lower_bound_days: number;
+  upper_bound_days: number;
+  confidence_level: number;
+  degradation_rate_per_day: number | null;
+  failure_criterion: string;
+  model_version: string;
+  prediction_validity_status: string | null;
+}
+
+export interface RULSummaryOut {
+  predicted_rul_days: number;
+  predicted_rul_months: number;
+  lower_bound_days: number;
+  upper_bound_days: number;
+  confidence_level: number;
+  degradation_rate_per_day: number;
+  degradation_indicator: number;
+  failure_threshold_hi: number;
+  validity_status: string;
+  failure_criterion: string;
+}
+
 export interface PassportDetailResponse {
   valve: ValveSummary;
   passport: PassportSummary;
@@ -140,6 +173,7 @@ export interface PassportDetailResponse {
   twin_state: TwinStateSummary | null;
   visits: VisitWithTestOut[];
   predictions: PredictionOut[];
+  rul_predictions?: RULPredictionOut[];
   recommendations: RecommendationOut[];
 }
 
@@ -157,6 +191,7 @@ export interface SyncStatusResponse {
     records_processed: number | null;
     records_succeeded: number | null;
     records_failed: number | null;
+    valves_count?: number;
     sync_status: string | null;
     cloud_reference: string | null;
   }>;
@@ -260,6 +295,7 @@ export interface InferenceResultOut {
     due_in_days: number;
     technical_justification: string;
   };
+  rul?: RULSummaryOut;
 }
 
 export interface VisitPredictionResponse {
