@@ -31,6 +31,8 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
 
   const [netCfg, setNetCfg] = useState(() => getNetworkConfig());
   const [jetsonSync, setJetsonSync] = useState<SyncStatusResponse | null>(null);
+  const [loadingJetsonStatus, setLoadingJetsonStatus] = useState(false);
+  const [loadingLocalQueues, setLoadingLocalQueues] = useState(true);
 
   const [uploads, setUploads] = useState<PendingUploadBundle[]>([]);
   const [acks, setAcks] = useState<PendingJetsonAck[]>([]);
@@ -39,26 +41,34 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
   const [busyStep, setBusyStep] = useState<1 | 2 | 3 | null>(null);
 
   const loadLocalQueues = useCallback(async () => {
-    const [u, a, i] = await Promise.all([
-      listPendingUploads(),
-      listPendingAcks(),
-      listPendingImports(),
-    ]);
-    setUploads(u);
-    setAcks(a);
-    setImports(i);
+    try {
+      const [u, a, i] = await Promise.all([
+        listPendingUploads(),
+        listPendingAcks(),
+        listPendingImports(),
+      ]);
+      setUploads(u);
+      setAcks(a);
+      setImports(i);
+    } finally {
+      setLoadingLocalQueues(false);
+    }
   }, []);
 
   const loadJetsonStatus = useCallback(async () => {
     if (!jetsonReachable) {
       setJetsonSync(null);
+      setLoadingJetsonStatus(false);
       return;
     }
+    setLoadingJetsonStatus(true);
     try {
       const status = await fetchSyncStatus();
       setJetsonSync(status);
     } catch {
       setJetsonSync(null);
+    } finally {
+      setLoadingJetsonStatus(false);
     }
   }, [jetsonReachable]);
 
@@ -199,21 +209,35 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between space-y-6">
           <div className="space-y-3">
             <span className="text-xs font-medium text-zinc-500">1 · Pull from Jetson</span>
-            <div className="text-3xl font-semibold">
-              {pendingJetsonTotal !== null ? pendingJetsonTotal : '—'}
-            </div>
-            <p className="text-xs text-zinc-500">
-              {!jetsonReachable
-                ? 'Connect to workshop Wi-Fi'
-                : pendingJetsonTotal === 0
-                  ? 'All records synced'
-                  : 'Unsynced items on Jetson'}
-            </p>
+            {loadingJetsonStatus || busyStep === 1 ? (
+              <div className="space-y-2.5 animate-pulse">
+                <div className="h-9 w-16 rounded-lg bg-zinc-200/80 dark:bg-zinc-800" />
+                <div className="h-3.5 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
+              </div>
+            ) : (
+              <>
+                <div className="text-3xl font-semibold">
+                  {pendingJetsonTotal !== null ? pendingJetsonTotal : '—'}
+                </div>
+                <p className="text-xs text-zinc-500">
+                  {!jetsonReachable
+                    ? 'Connect to workshop Wi-Fi'
+                    : pendingJetsonTotal === 0
+                      ? 'All records synced'
+                      : 'Unsynced items on Jetson'}
+                </p>
+              </>
+            )}
           </div>
 
           <Button
             variant={pendingJetsonTotal && pendingJetsonTotal > 0 ? 'default' : 'outline'}
-            disabled={!jetsonReachable || pendingJetsonTotal === 0 || busyStep !== null}
+            disabled={
+              !jetsonReachable ||
+              loadingJetsonStatus ||
+              pendingJetsonTotal === 0 ||
+              busyStep !== null
+            }
             onClick={() => void handlePullFromJetson()}
             className="w-full"
           >
@@ -225,15 +249,24 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between space-y-6">
           <div className="space-y-3">
             <span className="text-xs font-medium text-zinc-500">2 · Sync with Cloud</span>
-            <div className="text-3xl font-semibold text-[#DC3545]">{readyUploads.length}</div>
-            <p className="text-xs text-zinc-500 truncate">
-              {netCfg.mockCloudMode ? 'Local Simulator active' : netCfg.cloudSyncUrl}
-            </p>
+            {loadingLocalQueues || busyStep === 2 ? (
+              <div className="space-y-2.5 animate-pulse">
+                <div className="h-9 w-14 rounded-lg bg-zinc-200/80 dark:bg-zinc-800" />
+                <div className="h-3.5 w-40 rounded bg-zinc-100 dark:bg-zinc-800/70" />
+              </div>
+            ) : (
+              <>
+                <div className="text-3xl font-semibold text-[#DC3545]">{readyUploads.length}</div>
+                <p className="text-xs text-zinc-500 truncate">
+                  {netCfg.mockCloudMode ? 'Local Simulator active' : netCfg.cloudSyncUrl}
+                </p>
+              </>
+            )}
           </div>
 
           <Button
             variant={readyUploads.length > 0 ? 'default' : 'outline'}
-            disabled={readyUploads.length === 0 || busyStep !== null}
+            disabled={loadingLocalQueues || readyUploads.length === 0 || busyStep !== null}
             onClick={() => void handleSyncWithCloud()}
             className="w-full"
           >
@@ -245,15 +278,26 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between space-y-6">
           <div className="space-y-3">
             <span className="text-xs font-medium text-zinc-500">3 · Deliver to Jetson</span>
-            <div className="text-3xl font-semibold">{step3Count}</div>
-            <p className="text-xs text-zinc-500">
-              {acks.length} receipt(s) · {imports.length} import(s)
-            </p>
+            {loadingLocalQueues || busyStep === 3 ? (
+              <div className="space-y-2.5 animate-pulse">
+                <div className="h-9 w-14 rounded-lg bg-zinc-200/80 dark:bg-zinc-800" />
+                <div className="h-3.5 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
+              </div>
+            ) : (
+              <>
+                <div className="text-3xl font-semibold">{step3Count}</div>
+                <p className="text-xs text-zinc-500">
+                  {acks.length} receipt(s) · {imports.length} import(s)
+                </p>
+              </>
+            )}
           </div>
 
           <Button
             variant={step3Count > 0 && jetsonReachable ? 'default' : 'outline'}
-            disabled={!jetsonReachable || step3Count === 0 || busyStep !== null}
+            disabled={
+              !jetsonReachable || loadingLocalQueues || step3Count === 0 || busyStep !== null
+            }
             onClick={() => void handleDeliverToJetson()}
             className="w-full"
           >
@@ -263,55 +307,90 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
       </div>
 
       {/* Active & Archived Dataset / Model Version Lineage */}
-      {jetsonSync && (
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <div>
-              <span className="text-zinc-500">Active Dataset: </span>
-              <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                IVLMF_TRIXT {jetsonSync.active_dataset_version ?? 'v2'}
-              </span>
-              {typeof jetsonSync.active_dataset_item_count === 'number' &&
-                jetsonSync.active_dataset_item_count > 0 && (
-                  <span className="text-zinc-500">
-                    {' '}
-                    ({jetsonSync.active_dataset_item_count} tests)
-                  </span>
-                )}
-            </div>
-            <div>
-              <span className="text-zinc-500">Stored Dataset Copies: </span>
-              <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                {jetsonSync.archived_dataset_versions &&
-                jetsonSync.archived_dataset_versions.length > 0
-                  ? jetsonSync.archived_dataset_versions.join(', ')
-                  : 'None yet'}
-              </span>
-            </div>
+      {loadingJetsonStatus || busyStep === 3 ? (
+        <div
+          role="status"
+          aria-label="Loading dataset and model version lineage"
+          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-pulse"
+        >
+          <div className="flex items-center gap-6">
+            <div className="h-4 w-44 rounded bg-zinc-200/80 dark:bg-zinc-800" />
+            <div className="h-4 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <div>
-              <span className="text-zinc-500">Active AI Model: </span>
-              <span className="font-semibold text-[#DC3545]">
-                {jetsonSync.active_model_version ?? 'v1'}
-              </span>
-            </div>
-            <div>
-              <span className="text-zinc-500">Stored Model Copies: </span>
-              <span className="font-medium text-zinc-700 dark:text-zinc-300">
-                {jetsonSync.archived_model_versions &&
-                jetsonSync.archived_model_versions.length > 0
-                  ? jetsonSync.archived_model_versions.join(', ')
-                  : 'None yet'}
-              </span>
-            </div>
+          <div className="flex items-center gap-6">
+            <div className="h-4 w-32 rounded bg-zinc-200/80 dark:bg-zinc-800" />
+            <div className="h-4 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
           </div>
         </div>
+      ) : (
+        jetsonSync && (
+          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div>
+                <span className="text-zinc-500">Active Dataset: </span>
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  IVLMF_TRIXT {jetsonSync.active_dataset_version ?? 'v2'}
+                </span>
+                {typeof jetsonSync.active_dataset_item_count === 'number' &&
+                  jetsonSync.active_dataset_item_count > 0 && (
+                    <span className="text-zinc-500">
+                      {' '}
+                      ({jetsonSync.active_dataset_item_count} tests)
+                    </span>
+                  )}
+              </div>
+              <div>
+                <span className="text-zinc-500">Stored Dataset Copies: </span>
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                  {jetsonSync.archived_dataset_versions &&
+                  jetsonSync.archived_dataset_versions.length > 0
+                    ? jetsonSync.archived_dataset_versions.join(', ')
+                    : 'None yet'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div>
+                <span className="text-zinc-500">Active AI Model: </span>
+                <span className="font-semibold text-[#DC3545]">
+                  {jetsonSync.active_model_version ?? 'v1'}
+                </span>
+              </div>
+              <div>
+                <span className="text-zinc-500">Stored Model Copies: </span>
+                <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                  {jetsonSync.archived_model_versions &&
+                  jetsonSync.archived_model_versions.length > 0
+                    ? jetsonSync.archived_model_versions.join(', ')
+                    : 'None yet'}
+                </span>
+              </div>
+            </div>
+          </div>
+        )
       )}
 
       {/* Recent Jetson Sync Logs */}
-      {jetsonSync && jetsonSync.recent_sync_logs.length > 0 && (
+      {loadingJetsonStatus ? (
+        <div
+          role="status"
+          aria-label="Loading recent sync history"
+          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 p-6 space-y-4 animate-pulse"
+        >
+          <div className="h-4 w-36 rounded bg-zinc-200 dark:bg-zinc-800" />
+          <div className="space-y-2.5 pt-2">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="h-9 w-full rounded-lg bg-zinc-100 dark:bg-zinc-800/60"
+              />
+            ))}
+          </div>
+        </div>
+      ) : (
+        jetsonSync &&
+        jetsonSync.recent_sync_logs.length > 0 && (
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
           <div
             tabIndex={0}
@@ -361,6 +440,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
             </table>
           </div>
         </div>
+        )
       )}
     </div>
   );
