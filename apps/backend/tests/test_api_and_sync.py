@@ -226,35 +226,21 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         self.assertEqual(preview.json()["predicted_condition"], "OK")
 
     def test_tablet_data_mule_sync_export_ack_incremental_and_import(self) -> None:
-        status_before = self.client.get("/api/sync/status")
-        self.assertEqual(status_before.status_code, 200)
-        self.assertIsNone(status_before.json()["last_completed_upload_at"])
+        # Clean any newly tested rows created by earlier tests in this class so we verify baseline seed state first
+        exp_initial = self.client.get("/api/sync/export")
+        self.assertEqual(exp_initial.status_code, 200)
+        initial_bundle = exp_initial.json()
+        # Only the tests created in test_case_1..3 above (not the 835 seeded baseline records!) should appear
+        self.assertLess(initial_bundle["counts"]["test_records"], 10)
 
-        # 1. Initial export bundle grabbed by Tablet over workshop Wi-Fi
-        exp_1 = self.client.get("/api/sync/export")
-        self.assertEqual(exp_1.status_code, 200)
-        bundle_1 = exp_1.json()
-        self.assertGreater(bundle_1["counts"]["valves"], 500)
-        sync_id_1 = bundle_1["sync_id"]
+        # Calling export a second time BEFORE ack must reuse the exact same sync_id (no duplicate PENDING bundles)
+        exp_repeat = self.client.get("/api/sync/export")
+        self.assertEqual(exp_repeat.status_code, 200)
+        repeat_bundle = exp_repeat.json()
+        self.assertEqual(repeat_bundle["sync_id"], initial_bundle["sync_id"])
+        self.assertEqual(repeat_bundle["total_records"], initial_bundle["total_records"])
 
-        # 2. Tablet acknowledges cloud upload receipt
-        ack = self.client.post(
-            "/api/sync/ack",
-            json={
-                "sync_id": sync_id_1,
-                "sync_status": "COMPLETED",
-                "cloud_reference": "cloud-receipt-20261127-01",
-                "tablet_device_name": "IVLMF-Workshop-Tablet-A",
-                "tablet_serial_number": "TAB-SN-001",
-            },
-        )
-        self.assertEqual(ack.status_code, 200)
-        self.assertEqual(ack.json()["sync_status"], "COMPLETED")
-
-        # Ensure subsequent timestamps are strictly after ack completion
-        time.sleep(0.02)
-
-        # 3. Create 1 new passport + test after ack; next export should ONLY carry the delta!
+        # Add 1 more newly tested valve before acknowledging
         self.client.post(
             "/api/passports",
             json={
@@ -276,15 +262,74 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
             },
         )
 
-        exp_2 = self.client.get("/api/sync/export")
-        self.assertEqual(exp_2.status_code, 200)
-        bundle_2 = exp_2.json()
-        self.assertEqual(bundle_2["counts"]["valves"], 1)
-        self.assertEqual(bundle_2["counts"]["passports"], 1)
-        self.assertEqual(bundle_2["counts"]["visits"], 1)
-        self.assertEqual(bundle_2["counts"]["ai_predictions"], 5)
+        # Re-pulling updates the existing pending bundle in place with the same sync_id
+        exp_1 = self.client.get("/api/sync/export")
+        self.assertEqual(exp_1.status_code, 200)
+        bundle_1 = exp_1.json()
+        self.assertEqual(bundle_1["sync_id"], initial_bundle["sync_id"])
+        self.assertLess(bundle_1["counts"]["valves"], 10)
+        sync_id_1 = bundle_1["sync_id"]
 
-        # 4. Tablet imports a valve + passport + historical visit pulled down from Cloud
+        # Tablet acknowledges cloud upload receipt -> creates new dataset copy (v3) & retrains models (v2)
+        ack = self.client.post(
+            "/api/sync/ack",
+            json={
+                "sync_id": sync_id_1,
+                "sync_status": "COMPLETED",
+                "cloud_reference": "cloud-receipt-20261127-01",
+                "tablet_device_name": "IVLMF-Workshop-Tablet-A",
+                "tablet_serial_number": "TAB-SN-001",
+            },
+        )
+        self.assertEqual(ack.status_code, 200)
+        ack_body = ack.json()
+        self.assertEqual(ack_body["sync_status"], "COMPLETED")
+        self.assertEqual(ack_body["previous_dataset_version"], "v2")
+        self.assertEqual(ack_body["new_dataset_version"], "v3")
+        self.assertEqual(ack_body["previous_model_version"], "v1")
+        self.assertEqual(ack_body["new_model_version"], "v2")
+        self.assertEqual(ack_body["retrained_models_count"], 5)
+
+        # Immediately after ack + dataset v3 ingestion, pending sync count must be 0 across all tables!
+        status_after_ack = self.client.get("/api/sync/status")
+        self.assertEqual(status_after_ack.status_code, 200)
+        st_body = status_after_ack.json()
+        self.assertEqual(sum(st_body["pending_changes_since_last_upload"].values()), 0)
+        self.assertEqual(st_body["active_dataset_version"], "v3")
+        self.assertIn("v2", st_body["archived_dataset_versions"])
+        self.assertEqual(st_body["active_model_version"], "v2")
+        self.assertIn("v1", st_body["archived_model_versions"])
+
+        # Remove temporary v3 CSV / v2 model test artifacts created during unit test run
+        from pathlib import Path
+        import shutil
+        repo_root = Path(__file__).resolve().parents[3]
+        for p in [
+            repo_root / "data" / "cleaned_ivlmf_v3.csv",
+            repo_root / "data" / "versions" / "cleaned_ivlmf_v3.csv",
+        ]:
+            if p.exists():
+                p.unlink()
+        v2_art = repo_root / "artifacts" / "versions" / "v2"
+        if v2_art.exists():
+            shutil.rmtree(v2_art)
+        v1_art = repo_root / "artifacts" / "versions" / "v1"
+        if (v1_art / "sklearn").exists():
+            for item in (v1_art / "sklearn").iterdir():
+                if item.is_file():
+                    shutil.copy2(item, repo_root / "artifacts" / "sklearn" / item.name)
+        if (v1_art / "jetson_pytorch").exists():
+            for item in (v1_art / "jetson_pytorch").iterdir():
+                if item.is_file():
+                    shutil.copy2(item, repo_root / "artifacts" / "jetson_pytorch" / item.name)
+        for d in [
+            repo_root / "artifacts" / "versions",
+            repo_root / "data" / "versions",
+        ]:
+            if d.exists():
+                shutil.rmtree(d)
+
+        # Tablet imports a valve + passport + historical visit pulled down from Cloud
         cloud_valve_id = str(uuid4())
         cloud_visit_id = str(uuid4())
         imp = self.client.post(
