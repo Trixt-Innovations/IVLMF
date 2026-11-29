@@ -45,6 +45,11 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
   const [selectedVisitId, setSelectedVisitId] = useState<string | null>(null);
   const [offlineSource, setOfflineSource] = useState(false);
   const [directoryValves, setDirectoryValves] = useState<ValveListItem[]>([]);
+  const [valvesLoading, setValvesLoading] = useState(false);
+  const [valvesPage, setValvesPage] = useState(0);
+  const [hasNextValvesPage, setHasNextValvesPage] = useState(false);
+
+  const VALVES_PAGE_SIZE = 12;
 
   const [emptyFlowMode, setEmptyFlowMode] = useState<'choose' | 'backfill' | 'new-test'>('choose');
   const [showFollowUpForm, setShowFollowUpForm] = useState(false);
@@ -102,15 +107,29 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
   useEffect(() => {
     if (activePassport || !jetsonReachable) return;
     let active = true;
-    fetchValves(query, 12)
-      .then((items) => {
-        if (active) setDirectoryValves(items);
-      })
-      .catch(() => undefined);
+    setValvesLoading(true);
+    const timer = window.setTimeout(() => {
+      fetchValves(query, VALVES_PAGE_SIZE + 1, valvesPage * VALVES_PAGE_SIZE)
+        .then((items) => {
+          if (!active) return;
+          setHasNextValvesPage(items.length > VALVES_PAGE_SIZE);
+          setDirectoryValves(items.slice(0, VALVES_PAGE_SIZE));
+        })
+        .catch(() => {
+          if (!active) return;
+          setDirectoryValves([]);
+          setHasNextValvesPage(false);
+        })
+        .finally(() => {
+          if (active) setValvesLoading(false);
+        });
+    }, 150);
+
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [activePassport, jetsonReachable, query]);
+  }, [activePassport, jetsonReachable, query, valvesPage]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -251,7 +270,10 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                   autoCapitalize="none"
                   spellCheck={false}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setValvesPage(0);
+                  }}
                   placeholder="RV-1936 or DVP-RV-1936"
                   className="flex-1 min-w-56 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
                 />
@@ -262,35 +284,129 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
             </form>
           </search>
 
-          {directoryValves.length > 0 && (
-            <div className="space-y-3">
-              <h2 className="text-xs font-medium text-zinc-500">Valves</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {directoryValves.map((v) => (
-                  <button
-                    key={v.valve_id}
-                    type="button"
-                    onClick={() => void loadPassport(v.passport_number ?? v.valve_tag)}
-                    className="flex items-center justify-between p-4 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:border-[#DC3545]/60 text-left transition-colors cursor-pointer"
+          {loading ? (
+            /* Responsive Passport Detail Loading Skeleton */
+            <div
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              className="space-y-6 animate-pulse"
+            >
+              <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div className="space-y-2.5">
+                  <div className="h-6 w-36 rounded-lg bg-zinc-200/80 dark:bg-zinc-800" />
+                  <div className="h-3.5 w-64 rounded-md bg-zinc-100 dark:bg-zinc-800/70" />
+                </div>
+                <div className="h-9 w-28 rounded-xl bg-zinc-200/70 dark:bg-zinc-800" />
+              </div>
+              <div className="h-96 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80" />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-28 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 p-6 space-y-3"
                   >
-                    <div>
-                      <div className="text-sm font-semibold">{v.valve_tag}</div>
-                      <div className="text-xs text-zinc-500 mt-0.5">
-                        {v.manufacturer || '—'} · {v.valve_size || '—'}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-sm font-semibold">
-                        {v.health_score !== null
-                          ? `${(v.health_score * 100).toFixed(0)}%`
-                          : 'New'}
-                      </div>
-                      <div className="text-[11px] text-zinc-500">{v.visit_count} visits</div>
-                    </div>
-                  </button>
+                    <div className="h-3 w-20 rounded bg-zinc-200/70 dark:bg-zinc-800" />
+                    <div className="h-7 w-24 rounded-lg bg-zinc-200 dark:bg-zinc-800" />
+                  </div>
                 ))}
               </div>
             </div>
+          ) : (
+            jetsonReachable && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-xs font-medium text-zinc-500">Valves</h2>
+                    {!valvesLoading && directoryValves.length > 0 && (
+                      <span className="text-xs text-zinc-400 dark:text-zinc-500">
+                        · Showing {valvesPage * VALVES_PAGE_SIZE + 1}–
+                        {valvesPage * VALVES_PAGE_SIZE + directoryValves.length}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={valvesPage === 0 || valvesLoading}
+                      onClick={() => setValvesPage((p) => Math.max(0, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span className="text-xs font-medium text-zinc-500 px-1.5 tabular-nums">
+                      Page {valvesPage + 1}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!hasNextValvesPage || valvesLoading}
+                      onClick={() => setValvesPage((p) => p + 1)}
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+
+                {valvesLoading ? (
+                  <div
+                    role="status"
+                    aria-label="Loading valves"
+                    aria-busy="true"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+                  >
+                    {Array.from({ length: VALVES_PAGE_SIZE }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between p-4 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 animate-pulse"
+                      >
+                        <div className="space-y-2">
+                          <div className="h-4 w-24 rounded-md bg-zinc-200/90 dark:bg-zinc-800" />
+                          <div className="h-3 w-36 rounded-md bg-zinc-100 dark:bg-zinc-800/70" />
+                        </div>
+                        <div className="space-y-2 flex flex-col items-end">
+                          <div className="h-4 w-10 rounded-md bg-zinc-200/90 dark:bg-zinc-800" />
+                          <div className="h-2.5 w-12 rounded-md bg-zinc-100 dark:bg-zinc-800/70" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : directoryValves.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {directoryValves.map((v) => (
+                      <button
+                        key={v.valve_id}
+                        type="button"
+                        onClick={() => void loadPassport(v.passport_number ?? v.valve_tag)}
+                        className="flex items-center justify-between p-4 rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:border-[#DC3545]/60 text-left transition-colors cursor-pointer"
+                      >
+                        <div>
+                          <div className="text-sm font-semibold">{v.valve_tag}</div>
+                          <div className="text-xs text-zinc-500 mt-0.5">
+                            {v.manufacturer || '—'} · {v.valve_size || '—'}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm font-semibold">
+                            {v.health_score !== null
+                              ? `${(v.health_score * 100).toFixed(0)}%`
+                              : 'New'}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">{v.visit_count} visits</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/60 dark:bg-zinc-900/60 p-8 text-center text-xs text-zinc-500">
+                    No matching valves found.
+                  </div>
+                )}
+              </div>
+            )
           )}
         </div>
       )}
@@ -378,57 +494,77 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
               />
 
               {/* AI Predictions Summary */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-                  <span className="text-xs font-medium text-zinc-500">Health Index</span>
-                  <div className="text-3xl font-semibold">
-                    {activePassport.twin_state?.health_score !== null &&
-                    activePassport.twin_state?.health_score !== undefined
-                      ? `${(activePassport.twin_state.health_score * 100).toFixed(1)}%`
-                      : '—'}
-                  </div>
-                  <p className="text-xs text-zinc-500">
-                    {latestAnomalyPred?.predicted_class === 'ANOMALY'
-                      ? 'Anomaly flagged'
-                      : 'Normal signature'}
-                  </p>
+              {loading || submitting ? (
+                <div
+                  role="status"
+                  aria-label="Updating AI predictions"
+                  aria-busy="true"
+                  className="grid grid-cols-1 md:grid-cols-3 gap-6 animate-pulse"
+                >
+                  {[0, 1, 2].map((idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 p-6 space-y-3"
+                    >
+                      <div className="h-3 w-24 rounded bg-zinc-200/80 dark:bg-zinc-800" />
+                      <div className="h-8 w-28 rounded-lg bg-zinc-200 dark:bg-zinc-800" />
+                      <div className="h-3 w-36 rounded bg-zinc-100 dark:bg-zinc-800/70" />
+                    </div>
+                  ))}
                 </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+                    <span className="text-xs font-medium text-zinc-500">Health Index</span>
+                    <div className="text-3xl font-semibold">
+                      {activePassport.twin_state?.health_score !== null &&
+                      activePassport.twin_state?.health_score !== undefined
+                        ? `${(activePassport.twin_state.health_score * 100).toFixed(1)}%`
+                        : '—'}
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                      {latestAnomalyPred?.predicted_class === 'ANOMALY'
+                        ? 'Anomaly flagged'
+                        : 'Normal signature'}
+                    </p>
+                  </div>
 
-                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-                  <span className="text-xs font-medium text-zinc-500">Predicted Condition</span>
-                  <div
-                    className={`text-2xl font-semibold ${
-                      latestConditionPred?.predicted_class === 'FAILED'
-                        ? 'text-[#DC3545]'
-                        : latestConditionPred?.predicted_class === 'SERVICE_OR_DRIFT'
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {latestConditionPred?.predicted_class?.replaceAll('_', ' ') ?? '—'}
+                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+                    <span className="text-xs font-medium text-zinc-500">Predicted Condition</span>
+                    <div
+                      className={`text-2xl font-semibold ${
+                        latestConditionPred?.predicted_class === 'FAILED'
+                          ? 'text-[#DC3545]'
+                          : latestConditionPred?.predicted_class === 'SERVICE_OR_DRIFT'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {latestConditionPred?.predicted_class?.replaceAll('_', ' ') ?? '—'}
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                      Confidence:{' '}
+                      {latestConditionPred?.confidence_score !== null &&
+                      latestConditionPred?.confidence_score !== undefined
+                        ? `${(latestConditionPred.confidence_score * 100).toFixed(0)}%`
+                        : '—'}
+                    </p>
                   </div>
-                  <p className="text-xs text-zinc-500">
-                    Confidence:{' '}
-                    {latestConditionPred?.confidence_score !== null &&
-                    latestConditionPred?.confidence_score !== undefined
-                      ? `${(latestConditionPred.confidence_score * 100).toFixed(0)}%`
-                      : '—'}
-                  </p>
-                </div>
 
-                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-                  <span className="text-xs font-medium text-zinc-500">Next-Visit Risk</span>
-                  <div className="text-2xl font-semibold">
-                    {latestRiskPred?.predicted_value !== null &&
-                    latestRiskPred?.predicted_value !== undefined
-                      ? `${(latestRiskPred.predicted_value * 100).toFixed(1)}%`
-                      : '—'}
+                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+                    <span className="text-xs font-medium text-zinc-500">Next-Visit Risk</span>
+                    <div className="text-2xl font-semibold">
+                      {latestRiskPred?.predicted_value !== null &&
+                      latestRiskPred?.predicted_value !== undefined
+                        ? `${(latestRiskPred.predicted_value * 100).toFixed(1)}%`
+                        : '—'}
+                    </div>
+                    <p className="text-xs text-zinc-500">
+                      {latestRec?.recommended_action?.replaceAll('_', ' ') ?? 'Routine monitoring'}
+                    </p>
                   </div>
-                  <p className="text-xs text-zinc-500">
-                    {latestRec?.recommended_action?.replaceAll('_', ' ') ?? 'Routine monitoring'}
-                  </p>
                 </div>
-              </div>
+              )}
 
               {/* Recommendation & Engineer Sign-Off Controls */}
               {latestRec && (
