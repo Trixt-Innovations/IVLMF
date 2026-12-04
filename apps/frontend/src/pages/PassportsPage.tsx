@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { BenchTestForm } from '@/components/passports/BenchTestForm';
 import { CreatePassportDialog } from '@/components/passports/CreatePassportDialog';
 import { HistoricalBackfillForm } from '@/components/passports/HistoricalBackfillForm';
+import { PassportQrCode } from '@/components/passports/PassportQrCode';
 import { PhysicsPlausibilityCard } from '@/components/passports/PhysicsPlausibilityCard';
 import { QrScannerDialog } from '@/components/passports/QrScannerDialog';
 import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
@@ -547,94 +548,110 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
       {/* Active Passport Workspace */}
       {activePassport && (
         <div className="space-y-8">
-          {/* Valve & Passport Identity Strip */}
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-xl font-semibold tracking-tight">
-                  {activePassport.valve.valve_tag}
-                </h2>
-                {activePassport.valve.secondary_reference && (
-                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
-                    Ref: {activePassport.valve.secondary_reference}
+          {/* Valve & Passport Identity Strip + Scannable QR Code */}
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-5 items-stretch">
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5 flex flex-col justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-semibold tracking-tight">
+                    {activePassport.valve.valve_tag}
+                  </h2>
+                  {activePassport.valve.secondary_reference && (
+                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+                      Ref: {activePassport.valve.secondary_reference}
+                    </span>
+                  )}
+                  <span className="text-xs px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
+                    {activePassport.passport.passport_number}
                   </span>
-                )}
-                <span className="text-xs px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
-                  {activePassport.passport.passport_number}
-                </span>
-                {offlineSource && (
-                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
-                    Offline Cache
-                  </span>
+                  {offlineSource && (
+                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                      Offline Cache
+                    </span>
+                  )}
+                </div>
+
+                {activePassport.has_history && jetsonReachable && (
+                  <div className="shrink-0">
+                    <Button
+                      variant={showFollowUpForm ? 'outline' : 'default'}
+                      onClick={() => setShowFollowUpForm((v) => !v)}
+                    >
+                      {showFollowUpForm ? 'Hide Test Form' : 'Log New Test'}
+                    </Button>
+                  </div>
                 )}
               </div>
 
-              {activePassport.has_history && jetsonReachable && (
-                <div className="shrink-0">
-                  <Button
-                    variant={showFollowUpForm ? 'outline' : 'default'}
-                    onClick={() => setShowFollowUpForm((v) => !v)}
-                  >
-                    {showFollowUpForm ? 'Hide Test Form' : 'Log New Test'}
-                  </Button>
-                </div>
-              )}
+              {(() => {
+                const parsed = parseValveSizeClient(
+                  activePassport.valve.valve_size,
+                  activePassport.valve.orifice_designation,
+                );
+                const inletVal =
+                  typeof engineeredFeatures.inlet_size_in === 'number'
+                    ? engineeredFeatures.inlet_size_in
+                    : parsed.inletIn;
+                const outletVal =
+                  typeof engineeredFeatures.outlet_size_in === 'number'
+                    ? engineeredFeatures.outlet_size_in
+                    : parsed.outletIn;
+                const orificeVal =
+                  activePassport.valve.orifice_designation &&
+                  activePassport.valve.orifice_designation !== 'NONE'
+                    ? activePassport.valve.orifice_designation
+                    : parsed.orificeCode !== 'NONE'
+                      ? parsed.orificeCode
+                      : null;
+
+                const specs: Array<{ label: string; value: string }> = [
+                  { label: 'Make', value: activePassport.valve.manufacturer || '—' },
+                  { label: 'Type / Style', value: activePassport.valve.model_number || '—' },
+                  { label: 'Size', value: activePassport.valve.valve_size || '—' },
+                  {
+                    label: 'Inlet / Outlet',
+                    value: `${inletVal !== null ? `${inletVal}"` : '—'} × ${outletVal !== null ? `${outletVal}"` : '—'}`,
+                  },
+                  { label: 'Orifice', value: orificeVal || '—' },
+                  {
+                    label: 'Set Pressure',
+                    value:
+                      activePassport.valve.set_pressure !== null
+                        ? `${activePassport.valve.set_pressure} ${activePassport.valve.pressure_unit || 'bar'}`
+                        : '—',
+                  },
+                  { label: 'Tag Location', value: activePassport.valve.installation_location || '—' },
+                  {
+                    label: 'Status',
+                    value: activePassport.valve.operational_status.replaceAll('_', ' '),
+                  },
+                ];
+
+                return (
+                  <dl className="pt-4 border-t border-zinc-100 dark:border-zinc-800/80 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 text-xs">
+                    {specs.map((item) => (
+                      <div key={item.label} className="min-w-0 space-y-1">
+                        <dt className="text-[11px] text-zinc-500">{item.label}</dt>
+                        <dd className="font-medium text-zinc-900 dark:text-zinc-100 break-words">
+                          {item.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                );
+              })()}
             </div>
 
-            {(() => {
-              const parsed = parseValveSizeClient(
-                activePassport.valve.valve_size,
-                activePassport.valve.orifice_designation,
-              );
-              const inletVal =
-                typeof engineeredFeatures.inlet_size_in === 'number'
-                  ? engineeredFeatures.inlet_size_in
-                  : parsed.inletIn;
-              const outletVal =
-                typeof engineeredFeatures.outlet_size_in === 'number'
-                  ? engineeredFeatures.outlet_size_in
-                  : parsed.outletIn;
-              const orificeVal =
-                activePassport.valve.orifice_designation &&
-                activePassport.valve.orifice_designation !== 'NONE'
-                  ? activePassport.valve.orifice_designation
-                  : parsed.orificeCode !== 'NONE'
-                    ? parsed.orificeCode
-                    : null;
-
-              const specs: Array<{ label: string; value: string }> = [
-                { label: 'Make', value: activePassport.valve.manufacturer || '—' },
-                { label: 'Type / Style', value: activePassport.valve.model_number || '—' },
-                { label: 'Size', value: activePassport.valve.valve_size || '—' },
-                { label: 'Inlet / Outlet', value: `${inletVal !== null ? `${inletVal}"` : '—'} × ${outletVal !== null ? `${outletVal}"` : '—'}` },
-                { label: 'Orifice', value: orificeVal || '—' },
-                {
-                  label: 'Set Pressure',
-                  value:
-                    activePassport.valve.set_pressure !== null
-                      ? `${activePassport.valve.set_pressure} ${activePassport.valve.pressure_unit || 'bar'}`
-                      : '—',
-                },
-                { label: 'Tag Location', value: activePassport.valve.installation_location || '—' },
-                {
-                  label: 'Status',
-                  value: activePassport.valve.operational_status.replaceAll('_', ' '),
-                },
-              ];
-
-              return (
-                <dl className="pt-4 border-t border-zinc-100 dark:border-zinc-800/80 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 text-xs">
-                  {specs.map((item) => (
-                    <div key={item.label} className="min-w-0 space-y-1">
-                      <dt className="text-[11px] text-zinc-500">{item.label}</dt>
-                      <dd className="font-medium text-zinc-900 dark:text-zinc-100 break-words">
-                        {item.value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              );
-            })()}
+            <PassportQrCode
+              qrValue={
+                activePassport.passport.qr_code_value ??
+                `ivlmf://passport/${activePassport.passport.passport_number ?? activePassport.valve.valve_tag}`
+              }
+              valveTag={activePassport.valve.valve_tag}
+              passportNumber={
+                activePassport.passport.passport_number ?? `DVP-${activePassport.valve.valve_tag}`
+              }
+            />
           </div>
 
           {activePassport.has_history ? (
