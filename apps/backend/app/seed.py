@@ -284,6 +284,7 @@ def seed_database(
     existing_valves = {
         v.valve_tag: v for v in session.scalars(select(Valve)).all()
     }
+    existing_valves_by_id = {v.valve_id: v for v in existing_valves.values()}
     claimed_serials: set[str] = {
         v.serial_number for v in existing_valves.values() if v.serial_number
     }
@@ -297,6 +298,10 @@ def seed_database(
     existing_visits = {
         (w.valve_id, w.visit_number): w
         for w in session.scalars(select(WorkshopVisit)).all()
+    }
+    existing_tests_by_visit = {
+        t.visit_id: t.test_id
+        for t in session.scalars(select(ValveTestRecord)).all()
     }
     existing_twins = {
         t.valve_id: t for t in session.scalars(select(DigitalTwinState)).all()
@@ -323,8 +328,9 @@ def seed_database(
     new_failures: list[FailureRecord] = []
     new_twins: list[DigitalTwinState] = []
 
-    for valve_tag, group in df_sorted.groupby("valve_id", sort=False):
-        valve_tag_str = str(valve_tag)
+    for seq_idx, (legacy_tag, group) in enumerate(df_sorted.groupby("valve_id", sort=False), start=1):
+        secondary_ref = str(legacy_tag)
+        valve_tag_str = f"IVLMF-{seq_idx:06d}"
         latest_row = group.iloc[-1]
 
         # Extract representative valve attributes from most recent non-null values
@@ -356,11 +362,13 @@ def seed_database(
         latest_cond = str(latest_row.get("target_condition", "OK")).upper()
         op_status = "OUT_OF_SERVICE" if latest_cond == "FAILED" else "IN_SERVICE"
 
-        valve = existing_valves.get(valve_tag_str)
+        det_valve_id = _det_uuid(f"valve:{secondary_ref}")
+        valve = existing_valves.get(valve_tag_str) or existing_valves_by_id.get(det_valve_id)
         if valve is None:
             valve = Valve(
-                valve_id=_det_uuid(f"valve:{valve_tag_str}"),
+                valve_id=det_valve_id,
                 valve_tag=valve_tag_str,
+                secondary_reference=secondary_ref,
                 manufacturer=raw_make,
                 model_number=raw_model,
                 serial_number=assigned_serial,
@@ -376,13 +384,19 @@ def seed_database(
             )
             new_valves.append(valve)
             existing_valves[valve_tag_str] = valve
+            existing_valves_by_id[det_valve_id] = valve
             counts["valves_created"] += 1
+        elif valve.valve_tag != valve_tag_str or valve.secondary_reference != secondary_ref:
+            valve.valve_tag = valve_tag_str
+            valve.secondary_reference = secondary_ref
+            valve.updated_at = now_utc
 
         # Digital Valve Passport (1-to-1)
-        if valve.valve_id not in existing_passports:
-            passport_num = f"DVP-{valve_tag_str}"
+        passport_num = f"DVP-{valve_tag_str}"
+        existing_pp = existing_passports.get(valve.valve_id)
+        if existing_pp is None:
             passport = DigitalValvePassport(
-                passport_id=_det_uuid(f"passport:{valve_tag_str}"),
+                passport_id=_det_uuid(f"passport:{secondary_ref}"),
                 valve_id=valve.valve_id,
                 passport_number=passport_num,
                 qr_code_value=f"ivlmf://passport/{passport_num}",
@@ -393,6 +407,9 @@ def seed_database(
             new_passports.append(passport)
             existing_passports[valve.valve_id] = passport
             counts["passports_created"] += 1
+        elif existing_pp.passport_number != passport_num:
+            existing_pp.passport_number = passport_num
+            existing_pp.qr_code_value = f"ivlmf://passport/{passport_num}"
 
         # Dataset split assignment
         split_key = (dataset.dataset_id, valve.valve_id)
@@ -400,7 +417,7 @@ def seed_database(
             split_row = DatasetValveSplit(
                 dataset_id=dataset.dataset_id,
                 valve_id=valve.valve_id,
-                split=split_map.get(valve_tag_str, "TRAIN"),
+                split=split_map.get(secondary_ref, "TRAIN"),
             )
             new_splits.append(split_row)
             existing_splits[split_key] = split_row
@@ -431,7 +448,7 @@ def seed_database(
             visit = existing_visits.get(visit_key)
             if visit is None:
                 visit = WorkshopVisit(
-                    visit_id=_det_uuid(f"visit:{valve_tag_str}:{visit_num}"),
+                    visit_id=_det_uuid(f"visit:{secondary_ref}:{visit_num}"),
                     valve_id=valve.valve_id,
                     visit_number=visit_num,
                     date_received=received_dt,
@@ -455,7 +472,7 @@ def seed_database(
                     test_result = "PASS"
 
                 test_rec = ValveTestRecord(
-                    test_id=_det_uuid(f"test:{valve_tag_str}:{visit_num}"),
+                    test_id=_det_uuid(f"test:{secondary_ref}:{visit_num}"),
                     visit_id=visit.visit_id,
                     test_stage="AS_FOUND",
                     test_type="SET_PRESSURE",
@@ -475,11 +492,12 @@ def seed_database(
                     data_origin="REAL",
                 )
                 new_tests.append(test_rec)
+                existing_tests_by_visit[visit.visit_id] = test_rec.test_id
                 counts["tests_created"] += 1
 
                 new_dataset_items.append(
                     DatasetItem(
-                        item_id=_det_uuid(f"dataset_item:test:{valve_tag_str}:{visit_num}"),
+                        item_id=_det_uuid(f"dataset_item:test:{secondary_ref}:{visit_num}"),
                         dataset_id=dataset.dataset_id,
                         valve_id=valve.valve_id,
                         item_type="TEST",
@@ -491,7 +509,7 @@ def seed_database(
                 if cond == "FAILED":
                     new_failures.append(
                         FailureRecord(
-                            failure_id=_det_uuid(f"failure:{valve_tag_str}:{visit_num}"),
+                            failure_id=_det_uuid(f"failure:{secondary_ref}:{visit_num}"),
                             valve_id=valve.valve_id,
                             visit_id=visit.visit_id,
                             test_id=test_rec.test_id,
@@ -509,14 +527,14 @@ def seed_database(
                 last_test_id = test_rec.test_id
             else:
                 last_visit_id = visit.visit_id
-                last_test_id = _det_uuid(f"test:{valve_tag_str}:{visit_num}")
+                last_test_id = existing_tests_by_visit.get(visit.visit_id)
 
         # Digital Twin State initialized from latest visit
         health_dec = _to_decimal(latest_row.get("target_health_index"), places="0.001")
         twin = existing_twins.get(valve.valve_id)
         if twin is None:
             twin = DigitalTwinState(
-                twin_state_id=_det_uuid(f"twin:{valve_tag_str}"),
+                twin_state_id=_det_uuid(f"twin:{secondary_ref}"),
                 valve_id=valve.valve_id,
                 state_timestamp=last_visit_ts,
                 operational_status=op_status,
