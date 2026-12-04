@@ -170,6 +170,9 @@ class Valve(Base):
         PostgreSQLUUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
     valve_tag: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    secondary_reference: Mapped[str | None] = mapped_column(
+        String(100), comment="Legacy RV-XXXX / SN-XXXX / ROW-XXXX reference"
+    )
     manufacturer: Mapped[str | None] = mapped_column(String(150))
     model_number: Mapped[str | None] = mapped_column(String(100))
     serial_number: Mapped[str | None] = mapped_column(String(100), unique=True)

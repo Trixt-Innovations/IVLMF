@@ -24,7 +24,10 @@ class HealthResponse(BaseModel):
 
 
 class PassportCreateRequest(BaseModel):
-    valve_tag: str = Field(..., min_length=1, max_length=100, examples=["RV-2048"])
+    valve_tag: str = Field(..., min_length=1, max_length=100, examples=["IVLMF-000001"])
+    secondary_reference: str | None = Field(
+        default=None, max_length=100, examples=["RV-2048"]
+    )
     passport_number: str | None = Field(
         default=None,
         max_length=100,
@@ -52,6 +55,7 @@ class ValveSummary(BaseModel):
 
     valve_id: UUID
     valve_tag: str
+    secondary_reference: str | None = None
     manufacturer: str | None = None
     model_number: str | None = None
     serial_number: str | None = None
@@ -83,6 +87,7 @@ class PassportSummary(BaseModel):
 class ValveListItem(BaseModel):
     valve_id: UUID
     valve_tag: str
+    secondary_reference: str | None = None
     passport_id: UUID | None = None
     passport_number: str | None = None
     manufacturer: str | None = None
