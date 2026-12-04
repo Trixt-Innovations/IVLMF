@@ -24,7 +24,12 @@ class HealthResponse(BaseModel):
 
 
 class PassportCreateRequest(BaseModel):
-    valve_tag: str = Field(..., min_length=1, max_length=100, examples=["IVLMF-000001"])
+    valve_tag: str | None = Field(
+        default=None,
+        max_length=100,
+        examples=["IVLMF-000001"],
+        description="Auto-generated as IVLMF-XXXXXX if omitted",
+    )
     secondary_reference: str | None = Field(
         default=None, max_length=100, examples=["RV-2048"]
     )
@@ -42,6 +47,8 @@ class PassportCreateRequest(BaseModel):
     serial_number: str | None = Field(default=None, max_length=100)
     valve_type: str | None = Field(default="Pressure Relief Valve", max_length=100)
     valve_size: str | None = Field(default=None, max_length=30, examples=["2J3"])
+    inlet_size: str | None = Field(default=None, max_length=20, examples=["2"])
+    outlet_size: str | None = Field(default=None, max_length=20, examples=["3"])
     pressure_class: str | None = Field(default=None, max_length=30)
     orifice_designation: str | None = Field(default=None, max_length=30, examples=["J"])
     service_fluid: str | None = Field(default=None, max_length=100)

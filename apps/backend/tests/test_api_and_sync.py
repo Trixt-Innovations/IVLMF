@@ -87,6 +87,24 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
             self.assertFalse(sec.startswith("SN-"))
             self.assertFalse(sec.startswith("ROW-"))
 
+        auto_created = self.client.post(
+            "/api/passports",
+            json={
+                "secondary_reference": "RV-AUTO-TEST",
+                "manufacturer": "Crosby",
+                "model_number": "JOS-E-54",
+                "inlet_size": "2",
+                "outlet_size": "3",
+                "orifice_designation": "J",
+                "set_pressure": 25.0,
+            },
+        )
+        self.assertEqual(auto_created.status_code, 201)
+        ac = auto_created.json()
+        self.assertTrue(ac["valve"]["valve_tag"].startswith("IVLMF-"))
+        self.assertEqual(ac["valve"]["valve_size"], "2J3")
+        self.assertEqual(ac["valve"]["model_number"], "JOS-E-54")
+
     def test_case_1_qr_scan_existing_history_and_followup_test(self) -> None:
         # Scan via full QR URI containing slashes
         scan = self.client.get(

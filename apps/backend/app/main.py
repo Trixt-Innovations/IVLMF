@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -606,6 +607,36 @@ def list_valves(
     return out
 
 
+def _next_auto_valve_tag(session: Session) -> str:
+    tags = session.scalars(
+        select(Valve.valve_tag).where(Valve.valve_tag.ilike("IVLMF-%"))
+    ).all()
+    max_num = 0
+    for t in tags:
+        m = re.match(r"^IVLMF-(\d+)$", str(t).strip().upper())
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    return f"IVLMF-{max_num + 1:06d}"
+
+
+def _compose_valve_size(
+    valve_size: str | None,
+    inlet_size: str | None,
+    outlet_size: str | None,
+    orifice: str | None,
+) -> str | None:
+    if valve_size and valve_size.strip():
+        return valve_size.strip()
+    inlet = inlet_size.strip() if inlet_size else ""
+    outlet = outlet_size.strip() if outlet_size else ""
+    orf = orifice.strip().upper() if orifice else ""
+    if inlet and outlet and re.match(r"^[D-T]$", orf):
+        return f"{inlet}{orf}{outlet}"
+    if inlet and outlet:
+        return f"{inlet}x{outlet}"
+    return inlet or outlet or None
+
+
 @app.post(
     "/api/passports",
     response_model=PassportDetailResponse,
@@ -617,7 +648,7 @@ def create_passport(
     session: DbDep,
     engine: EngineDep,
 ) -> PassportDetailResponse:
-    tag = req.valve_tag.strip()
+    tag = req.valve_tag.strip() if req.valve_tag and req.valve_tag.strip() else _next_auto_valve_tag(session)
     existing_valve = session.scalar(
         select(Valve).where(func.upper(Valve.valve_tag) == tag.upper())
     )
@@ -649,9 +680,10 @@ def create_passport(
             detail=f"Passport number '{passport_num}' already exists.",
         )
 
-    orifice = req.orifice_designation
-    if not orifice and req.valve_size:
-        _, _, parsed_orifice = parse_valve_size(req.valve_size)
+    orifice = req.orifice_designation.strip().upper() if req.orifice_designation and req.orifice_designation.strip() else None
+    composed_size = _compose_valve_size(req.valve_size, req.inlet_size, req.outlet_size, orifice)
+    if not orifice and composed_size:
+        _, _, parsed_orifice = parse_valve_size(composed_size)
         if parsed_orifice != "NONE":
             orifice = parsed_orifice
 
@@ -664,7 +696,7 @@ def create_passport(
         model_number=req.model_number,
         serial_number=req.serial_number.strip() if req.serial_number else None,
         valve_type=req.valve_type,
-        valve_size=req.valve_size,
+        valve_size=composed_size,
         pressure_class=req.pressure_class,
         orifice_designation=orifice,
         service_fluid=req.service_fluid,
