@@ -8,6 +8,7 @@ import {
   listCachedPassports,
   lookupOfflinePassport,
   subscribeTabletDb,
+  tabletDb,
   type CachedPassportRecord,
   type TabletStorageSummary,
 } from '@/lib/tablet-db';
@@ -35,18 +36,34 @@ export function DashboardPage() {
         ]);
         if (active) {
           setStorage(sum);
-          setCachedList(
-            items.filter((item) => {
-              const tag = item.valveTag.toUpperCase();
-              const sec = (item.detail.valve.secondary_reference ?? '').toUpperCase();
-              return (
-                !tag.startsWith('SN-') &&
-                !tag.startsWith('ROW-') &&
-                !sec.startsWith('SN-') &&
-                !sec.startsWith('ROW-')
-              );
-            }),
+          const visible = items.filter((item) => {
+            const tag = item.valveTag.toUpperCase();
+            const sec = (item.detail.valve.secondary_reference ?? '').toUpperCase();
+            return (
+              !tag.startsWith('SN-') &&
+              !tag.startsWith('ROW-') &&
+              !sec.startsWith('SN-') &&
+              !sec.startsWith('ROW-')
+            );
+          });
+          setCachedList(visible);
+
+          // Automatically upgrade any legacy pre-migration RV-* IndexedDB cache entries to IVLMF-XXXXXX
+          const legacyItems = visible.filter(
+            (item) =>
+              item.valveTag.toUpperCase().startsWith('RV-') &&
+              !item.detail.valve.secondary_reference,
           );
+          if (legacyItems.length > 0) {
+            void Promise.allSettled(
+              legacyItems.map(async (legacy) => {
+                const fresh = await lookupPassportOnJetson(legacy.valveTag);
+                if (fresh.passport.passport_id !== legacy.passportId) {
+                  await tabletDb.cachedPassports.delete(legacy.passportId);
+                }
+              }),
+            );
+          }
         }
       } finally {
         if (active) setLoadingStorage(false);
@@ -152,7 +169,7 @@ export function DashboardPage() {
             spellCheck={false}
             value={quickCode}
             onChange={(e) => setQuickCode(e.target.value)}
-            placeholder="Valve tag or passport ID (e.g. RV-1936)"
+            placeholder="Valve ID, ref, or passport (e.g. IVLMF-000001 or RV-1936)"
             className="flex-1 min-w-56 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
           />
           <Button type="submit" disabled={loadingLookup}>
@@ -200,7 +217,14 @@ export function DashboardPage() {
                     to={`/passports?code=${encodeURIComponent(item.passportNumber)}`}
                     className="flex items-center justify-between p-3.5 rounded-xl border border-zinc-200/80 dark:border-zinc-800 hover:border-[#DC3545]/60 bg-zinc-50/50 dark:bg-zinc-950/40 transition-colors"
                   >
-                    <span className="text-sm font-semibold">{item.valveTag}</span>
+                    <div>
+                      <span className="text-sm font-semibold block">{item.valveTag}</span>
+                      {item.detail.valve.secondary_reference && (
+                        <span className="text-[11px] text-zinc-500">
+                          Ref: {item.detail.valve.secondary_reference}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-xs text-zinc-500">
                       {item.healthScore !== null
                         ? `${(item.healthScore * 100).toFixed(0)}%`

@@ -139,10 +139,33 @@ export async function lookupOfflinePassport(
   const byTag = await tabletDb.cachedPassports.where('valveTag').equals(stripped).first();
   if (byTag) return byTag;
 
-  return tabletDb.cachedPassports.where('valveTag').equals(`RV-${stripped}`).first();
+  const byRvTag = await tabletDb.cachedPassports.where('valveTag').equals(`RV-${stripped}`).first();
+  if (byRvTag) return byRvTag;
+
+  const allCached = await tabletDb.cachedPassports.toArray();
+  return allCached.find((rec) => {
+    const sec = (rec.detail.valve.secondary_reference ?? '').toUpperCase();
+    return sec === stripped || sec === `RV-${stripped}`;
+  });
 }
 
 export async function listCachedPassports(limit = 20): Promise<CachedPassportRecord[]> {
+  const staleHidden = await tabletDb.cachedPassports
+    .filter((rec) => {
+      const tag = rec.valveTag.toUpperCase();
+      const sec = (rec.detail.valve.secondary_reference ?? '').toUpperCase();
+      return (
+        tag.startsWith('SN-') ||
+        tag.startsWith('ROW-') ||
+        sec.startsWith('SN-') ||
+        sec.startsWith('ROW-')
+      );
+    })
+    .toArray();
+  if (staleHidden.length > 0) {
+    await tabletDb.cachedPassports.bulkDelete(staleHidden.map((r) => r.passportId));
+    notifyTabletDbChanged();
+  }
   return tabletDb.cachedPassports.orderBy('cachedAt').reverse().limit(limit).toArray();
 }
 
