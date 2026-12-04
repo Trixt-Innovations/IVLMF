@@ -274,6 +274,43 @@ export interface BenchTestPayload {
   data_origin?: 'REAL' | 'MANUAL' | 'SIMULATED';
 }
 
+export interface PhysicsViolationOut {
+  code: string;
+  law: string;
+  severity: 'CRITICAL' | 'WARNING';
+  likely_cause: 'DATA_OR_GAUGE_ERROR' | 'MECHANICAL_FAULT' | 'EITHER_DATA_OR_MECHANICAL';
+  message: string;
+  guidance: string;
+}
+
+export interface PhysicsResidualsOut {
+  active_pop_pressure_bar: number | null;
+  pop_to_reseat_margin_bar: number | null;
+  actual_pop_blowdown_pct: number | null;
+  pop_adjustment_delta_bar: number | null;
+  pop_adjustment_delta_pct: number | null;
+  screw_adjustment_delta_mm: number | null;
+  effective_spring_rate_bar_per_mm: number | null;
+  effective_spring_rate_pct_per_mm: number | null;
+  hooke_law_consistent: boolean | null;
+  estimated_orifice_area_mm2: number | null;
+  estimated_spring_preload_kn: number | null;
+}
+
+export interface PhysicsPlausibilityOut {
+  status: 'PLAUSIBLE' | 'SUSPICIOUS' | 'IMPLAUSIBLE';
+  validity_impact: 'VALID' | 'PROVISIONAL' | 'INVALID';
+  primary_attribution:
+    | 'NONE'
+    | 'DATA_OR_GAUGE_ERROR'
+    | 'MECHANICAL_FAULT'
+    | 'EITHER_DATA_OR_MECHANICAL';
+  checks_run: number;
+  summary: string;
+  violations: PhysicsViolationOut[];
+  residuals: PhysicsResidualsOut;
+}
+
 export interface InferenceResultOut {
   health_index_onnx: number;
   health_index_gbdt: number;
@@ -296,6 +333,7 @@ export interface InferenceResultOut {
     technical_justification: string;
   };
   rul?: RULSummaryOut;
+  physics?: PhysicsPlausibilityOut;
 }
 
 export interface VisitPredictionResponse {
