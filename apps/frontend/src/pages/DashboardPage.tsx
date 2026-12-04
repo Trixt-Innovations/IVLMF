@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
+import { CreatePassportDialog } from '@/components/passports/CreatePassportDialog';
 import { Button } from '@/components/ui/button';
 import { lookupPassportOnJetson } from '@/lib/api';
 import {
@@ -13,7 +14,8 @@ import {
   type TabletStorageSummary,
 } from '@/lib/tablet-db';
 
-export function DashboardPage() {
+export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: boolean }) {
+  const navigate = useNavigate();
   const [storage, setStorage] = useState<TabletStorageSummary>({
     cachedPassportCount: 0,
     pendingCloudUploads: 0,
@@ -25,6 +27,9 @@ export function DashboardPage() {
   const [loadingStorage, setLoadingStorage] = useState(true);
   const [quickCode, setQuickCode] = useState('');
   const [loadingLookup, setLoadingLookup] = useState(false);
+  const [existingCode, setExistingCode] = useState('');
+  const [loadingAddTest, setLoadingAddTest] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -96,6 +101,27 @@ export function DashboardPage() {
     }
   };
 
+  const handleAddTestLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = existingCode.trim();
+    if (!clean) return;
+    setLoadingAddTest(true);
+    try {
+      const detail = await lookupPassportOnJetson(clean);
+      const codeParam = detail.passport.passport_number ?? detail.valve.valve_tag;
+      navigate(`/passports?code=${encodeURIComponent(codeParam)}&addTest=1`);
+    } catch {
+      const offlineHit = await lookupOfflinePassport(clean);
+      if (offlineHit) {
+        navigate(`/passports?code=${encodeURIComponent(offlineHit.passportNumber)}&addTest=1`);
+      } else {
+        toast.error(`Passport '${clean}' not found`);
+      }
+    } finally {
+      setLoadingAddTest(false);
+    }
+  };
+
   return (
     <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
       {/* Header */}
@@ -107,8 +133,57 @@ export function DashboardPage() {
             <Button>Open Passports</Button>
           </Link>
           <Link to="/sync">
-            <Button variant="outline">Cloud Sync ({storage.totalPendingCourierItems})</Button>
+            {storage.totalPendingCourierItems > 0 ? (
+              <Button variant="outline">Cloud Sync ({storage.totalPendingCourierItems})</Button>
+            ) : (
+              <Button variant="outline">Cloud Sync</Button>
+            )}
           </Link>
+        </div>
+      </div>
+
+
+      {/* Primary Workflow Cards: Create New Passport & Add Test to Existing Record */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold">Create New Passport</h2>
+            <p className="text-xs text-zinc-500">
+              Register a new valve.
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <Button onClick={() => setCreateOpen(true)} disabled={!jetsonReachable}>
+              New Passport
+            </Button>
+            {!jetsonReachable && (
+              <span className="text-[11px] text-zinc-500">Requires Jetson link</span>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold">Add Test to Existing Record</h2>
+            <p className="text-xs text-zinc-500">
+              Open an existing valve passport and log a new bench test.
+            </p>
+          </div>
+          <form onSubmit={(e) => void handleAddTestLookup(e)} className="flex flex-wrap gap-2.5">
+            <input
+              type="text"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={existingCode}
+              onChange={(e) => setExistingCode(e.target.value)}
+              placeholder="IVLMF-000001 or RV-1936"
+              className="flex-1 min-w-44 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+            />
+            <Button type="submit" variant="outline" disabled={loadingAddTest}>
+              {loadingAddTest ? 'Opening...' : 'Add Test'}
+            </Button>
+          </form>
         </div>
       </div>
 
@@ -156,6 +231,7 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
 
       {/* Quick Passport Lookup */}
       <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
@@ -237,6 +313,15 @@ export function DashboardPage() {
           )
         )}
       </div>
+
+      <CreatePassportDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={(detail) => {
+          const codeParam = detail.passport.passport_number ?? detail.valve.valve_tag;
+          navigate(`/passports?code=${encodeURIComponent(codeParam)}`);
+        }}
+      />
     </div>
   );
 }

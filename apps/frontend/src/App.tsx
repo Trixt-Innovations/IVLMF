@@ -22,7 +22,10 @@ export default function App() {
       <AppShell onHealthUpdate={setJetsonState}>
         <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route
+            path="/dashboard"
+            element={<DashboardPage jetsonReachable={jetsonState.reachable} />}
+          />
           <Route
             path="/passports"
             element={<PassportsPage jetsonReachable={jetsonState.reachable} />}
