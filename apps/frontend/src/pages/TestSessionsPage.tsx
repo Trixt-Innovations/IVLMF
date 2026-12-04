@@ -1,8 +1,11 @@
+import { Info } from 'lucide-react';
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { BenchTestForm } from '@/components/passports/BenchTestForm';
 import { PhysicsPlausibilityCard } from '@/components/passports/PhysicsPlausibilityCard';
+import { RulValidityContent } from '@/components/passports/RulValidityTooltip';
 import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
+import { Tooltip } from '@/components/ui/tooltip';
 import { previewStatelessInference } from '@/lib/api';
 import { evaluateBenchPhysicsClient } from '@/lib/physics';
 import type { BenchTestPayload, InferenceResultOut } from '@/lib/types';
@@ -177,42 +180,52 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-                <span className="text-xs font-medium text-zinc-500">Remaining Useful Life</span>
-                <div
-                  className={`text-3xl font-semibold ${
-                    (preview.rul?.predicted_rul_days ?? 0) === 0
-                      ? 'text-[#DC3545]'
-                      : 'text-zinc-900 dark:text-zinc-100'
-                  }`}
-                >
-                  {preview.rul?.predicted_rul_days ?? 0}d{' '}
-                  <span className="text-sm font-normal text-zinc-500">
-                    (~{preview.rul?.predicted_rul_months ?? 0} mo)
-                  </span>
+              <Tooltip
+                content={
+                  <RulValidityContent validity={preview.rul?.validity_status ?? 'PROVISIONAL'} />
+                }
+                className="block h-full"
+              >
+                <div className="h-full rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:border-zinc-300 dark:hover:border-zinc-700 backdrop-blur-sm p-6 space-y-2 cursor-pointer transition-colors">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-zinc-500">Remaining Useful Life</span>
+                    <Info className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                  </div>
+                  <div
+                    className={`text-3xl font-semibold ${
+                      (preview.rul?.predicted_rul_days ?? 0) === 0
+                        ? 'text-[#DC3545]'
+                        : 'text-zinc-900 dark:text-zinc-100'
+                    }`}
+                  >
+                    {preview.rul?.predicted_rul_days ?? 0}d{' '}
+                    <span className="text-sm font-normal text-zinc-500">
+                      (~{preview.rul?.predicted_rul_months ?? 0} mo)
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-500">
+                    {preview.rul ? (
+                      <>
+                        {preview.rul.confidence_level.toFixed(0)}% CI:{' '}
+                        {preview.rul.lower_bound_days}–{preview.rul.upper_bound_days}d ·{' '}
+                        <span
+                          className={
+                            preview.rul.validity_status === 'INVALID'
+                              ? 'font-semibold text-[#DC3545]'
+                              : preview.rul.validity_status === 'PROVISIONAL'
+                                ? 'font-medium text-amber-600 dark:text-amber-400'
+                                : 'font-medium text-emerald-700 dark:text-emerald-400'
+                          }
+                        >
+                          {preview.rul.validity_status}
+                        </span>
+                      </>
+                    ) : (
+                      'Provisional RUL'
+                    )}
+                  </p>
                 </div>
-                <p className="text-xs text-zinc-500">
-                  {preview.rul ? (
-                    <>
-                      {preview.rul.confidence_level.toFixed(0)}% CI: {preview.rul.lower_bound_days}–
-                      {preview.rul.upper_bound_days}d ·{' '}
-                      <span
-                        className={
-                          preview.rul.validity_status === 'INVALID'
-                            ? 'font-semibold text-[#DC3545]'
-                            : preview.rul.validity_status === 'PROVISIONAL'
-                              ? 'font-medium text-amber-600 dark:text-amber-400'
-                              : ''
-                        }
-                      >
-                        {preview.rul.validity_status}
-                      </span>
-                    </>
-                  ) : (
-                    'Provisional RUL'
-                  )}
-                </p>
-              </div>
+              </Tooltip>
 
               <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
                 <span className="text-xs font-medium text-zinc-500">Condition</span>
