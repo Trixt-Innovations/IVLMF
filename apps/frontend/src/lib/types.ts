@@ -247,13 +247,15 @@ export interface SyncImportRequest {
 }
 
 export interface PassportCreatePayload {
-  valve_tag: string;
+  valve_tag?: string | null;
   secondary_reference?: string | null;
   passport_number?: string | null;
   manufacturer?: string | null;
   model_number?: string | null;
   serial_number?: string | null;
   valve_size?: string | null;
+  inlet_size?: string | null;
+  outlet_size?: string | null;
   orifice_designation?: string | null;
   set_pressure?: number | null;
   pressure_unit?: string;

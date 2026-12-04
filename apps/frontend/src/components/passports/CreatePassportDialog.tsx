@@ -16,11 +16,13 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
   const titleId = useId();
   const baseId = useId();
 
-  const [valveTag, setValveTag] = useState('');
   const [secondaryRef, setSecondaryRef] = useState('');
-  const [manufacturer, setManufacturer] = useState('');
-  const [valveSize, setValveSize] = useState('');
   const [setPressure, setSetPressure] = useState('');
+  const [manufacturer, setManufacturer] = useState('');
+  const [typeStyle, setTypeStyle] = useState('');
+  const [inletSize, setInletSize] = useState('');
+  const [outletSize, setOutletSize] = useState('');
+  const [orifice, setOrifice] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [location, setLocation] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -72,20 +74,24 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
     try {
       const parsedPressure = setPressure.trim() ? Number(setPressure) : null;
       const created = await createPassportOnJetson({
-        valve_tag: valveTag.trim(),
         secondary_reference: secondaryRef.trim() || null,
-        manufacturer: manufacturer.trim() || null,
-        valve_size: valveSize.trim() || null,
         set_pressure: parsedPressure,
+        manufacturer: manufacturer.trim() || null,
+        model_number: typeStyle.trim() || null,
+        inlet_size: inletSize.trim() || null,
+        outlet_size: outletSize.trim() || null,
+        orifice_designation: orifice.trim().toUpperCase() || null,
         serial_number: serialNumber.trim() || null,
         installation_location: location.trim() || null,
       });
-      toast.success(`Created ${created.passport.passport_number}`);
-      setValveTag('');
+      toast.success(`Created ${created.valve.valve_tag} (${created.passport.passport_number})`);
       setSecondaryRef('');
-      setManufacturer('');
-      setValveSize('');
       setSetPressure('');
+      setManufacturer('');
+      setTypeStyle('');
+      setInletSize('');
+      setOutletSize('');
+      setOrifice('');
       setSerialNumber('');
       setLocation('');
       onCreated(created);
@@ -97,6 +103,9 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
     }
   };
 
+  const inputClass =
+    'w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50';
+
   return (
     <dialog
       ref={dialogRef}
@@ -106,9 +115,14 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
         onClose();
       }}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="m-auto w-[min(92vw,32rem)] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-0 shadow-2xl"
+      className="m-auto w-[min(92vw,34rem)] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-0 shadow-2xl"
     >
-      <form onSubmit={(e) => void handleSubmit(e)} method="POST" action="/api/passports" className="p-6 space-y-5">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        method="POST"
+        action="/api/passports"
+        className="p-6 space-y-5"
+      >
         <div className="flex items-center justify-between">
           <h1 id={titleId} className="text-base font-semibold">
             New Digital Passport
@@ -125,45 +139,32 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-tag`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              Unique Valve ID <span aria-hidden="true">*</span>
-            </label>
-            <input
-              id={`${baseId}-tag`}
-              name="valve_tag"
-              type="text"
-              required
-              autoFocus
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              value={valveTag}
-              onChange={(e) => setValveTag(e.target.value)}
-              placeholder="IVLMF-000600"
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-secref`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <label
+              htmlFor={`${baseId}-secref`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
               Secondary Ref (RV-XXXX)
             </label>
             <input
               id={`${baseId}-secref`}
               name="secondary_reference"
               type="text"
+              autoFocus
               autoCorrect="off"
               autoCapitalize="characters"
               spellCheck={false}
               value={secondaryRef}
               onChange={(e) => setSecondaryRef(e.target.value)}
               placeholder="RV-2048"
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              className={inputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-setp`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <label
+              htmlFor={`${baseId}-setp`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
               Set Pressure (bar) <span aria-hidden="true">*</span>
             </label>
             <input
@@ -176,12 +177,15 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
               value={setPressure}
               onChange={(e) => setSetPressure(e.target.value)}
               placeholder="35.0"
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              className={inputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-make`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <label
+              htmlFor={`${baseId}-make`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
               Manufacturer
             </label>
             <input
@@ -191,30 +195,96 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
               value={manufacturer}
               onChange={(e) => setManufacturer(e.target.value)}
               placeholder="Anderson Greenwood"
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              className={inputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-size`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              Size / Orifice
+            <label
+              htmlFor={`${baseId}-type`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
+              Type / Style
             </label>
             <input
-              id={`${baseId}-size`}
-              name="valve_size"
+              id={`${baseId}-type`}
+              name="model_number"
               type="text"
-              autoCorrect="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              value={valveSize}
-              onChange={(e) => setValveSize(e.target.value)}
-              placeholder="2J3 or DN40"
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              value={typeStyle}
+              onChange={(e) => setTypeStyle(e.target.value)}
+              placeholder="JOS-E-54-S-N2-J"
+              className={inputClass}
             />
           </div>
 
+          <div className="grid grid-cols-3 gap-2.5 sm:col-span-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`${baseId}-inlet`}
+                className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+              >
+                Inlet Size (in)
+              </label>
+              <input
+                id={`${baseId}-inlet`}
+                name="inlet_size"
+                type="text"
+                autoCorrect="off"
+                spellCheck={false}
+                value={inletSize}
+                onChange={(e) => setInletSize(e.target.value)}
+                placeholder="2"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`${baseId}-outlet`}
+                className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+              >
+                Outlet Size (in)
+              </label>
+              <input
+                id={`${baseId}-outlet`}
+                name="outlet_size"
+                type="text"
+                autoCorrect="off"
+                spellCheck={false}
+                value={outletSize}
+                onChange={(e) => setOutletSize(e.target.value)}
+                placeholder="3"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`${baseId}-orifice`}
+                className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+              >
+                Orifice
+              </label>
+              <input
+                id={`${baseId}-orifice`}
+                name="orifice_designation"
+                type="text"
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                value={orifice}
+                onChange={(e) => setOrifice(e.target.value)}
+                placeholder="J"
+                className={inputClass}
+              />
+            </div>
+          </div>
+
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-sn`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <label
+              htmlFor={`${baseId}-sn`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
               Serial Number
             </label>
             <input
@@ -226,12 +296,15 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
               spellCheck={false}
               value={serialNumber}
               onChange={(e) => setSerialNumber(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              className={inputClass}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor={`${baseId}-loc`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <label
+              htmlFor={`${baseId}-loc`}
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+            >
               Tag Location
             </label>
             <input
@@ -240,7 +313,7 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              className={inputClass}
             />
           </div>
         </div>
