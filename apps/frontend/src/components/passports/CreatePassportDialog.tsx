@@ -17,6 +17,7 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
   const baseId = useId();
 
   const [valveTag, setValveTag] = useState('');
+  const [secondaryRef, setSecondaryRef] = useState('');
   const [manufacturer, setManufacturer] = useState('');
   const [valveSize, setValveSize] = useState('');
   const [setPressure, setSetPressure] = useState('');
@@ -72,6 +73,7 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
       const parsedPressure = setPressure.trim() ? Number(setPressure) : null;
       const created = await createPassportOnJetson({
         valve_tag: valveTag.trim(),
+        secondary_reference: secondaryRef.trim() || null,
         manufacturer: manufacturer.trim() || null,
         valve_size: valveSize.trim() || null,
         set_pressure: parsedPressure,
@@ -80,6 +82,7 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
       });
       toast.success(`Created ${created.passport.passport_number}`);
       setValveTag('');
+      setSecondaryRef('');
       setManufacturer('');
       setValveSize('');
       setSetPressure('');
@@ -123,7 +126,7 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           <div className="space-y-1.5">
             <label htmlFor={`${baseId}-tag`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              Valve Tag <span aria-hidden="true">*</span>
+              Unique Valve ID <span aria-hidden="true">*</span>
             </label>
             <input
               id={`${baseId}-tag`}
@@ -136,6 +139,24 @@ export function CreatePassportDialog({ open, onClose, onCreated }: CreatePasspor
               spellCheck={false}
               value={valveTag}
               onChange={(e) => setValveTag(e.target.value)}
+              placeholder="IVLMF-000600"
+              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor={`${baseId}-secref`} className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+              Secondary Ref (RV-XXXX)
+            </label>
+            <input
+              id={`${baseId}-secref`}
+              name="secondary_reference"
+              type="text"
+              autoCorrect="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              value={secondaryRef}
+              onChange={(e) => setSecondaryRef(e.target.value)}
               placeholder="RV-2048"
               className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
             />

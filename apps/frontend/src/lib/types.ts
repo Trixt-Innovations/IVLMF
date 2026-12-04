@@ -17,6 +17,7 @@ export interface HealthResponse {
 export interface ValveSummary {
   valve_id: string;
   valve_tag: string;
+  secondary_reference?: string | null;
   manufacturer: string | null;
   model_number: string | null;
   serial_number: string | null;
@@ -46,6 +47,7 @@ export interface PassportSummary {
 export interface ValveListItem {
   valve_id: string;
   valve_tag: string;
+  secondary_reference?: string | null;
   passport_id: string | null;
   passport_number: string | null;
   manufacturer: string | null;
@@ -246,6 +248,7 @@ export interface SyncImportRequest {
 
 export interface PassportCreatePayload {
   valve_tag: string;
+  secondary_reference?: string | null;
   passport_number?: string | null;
   manufacturer?: string | null;
   model_number?: string | null;

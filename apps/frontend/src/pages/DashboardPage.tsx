@@ -35,7 +35,18 @@ export function DashboardPage() {
         ]);
         if (active) {
           setStorage(sum);
-          setCachedList(items);
+          setCachedList(
+            items.filter((item) => {
+              const tag = item.valveTag.toUpperCase();
+              const sec = (item.detail.valve.secondary_reference ?? '').toUpperCase();
+              return (
+                !tag.startsWith('SN-') &&
+                !tag.startsWith('ROW-') &&
+                !sec.startsWith('SN-') &&
+                !sec.startsWith('ROW-')
+              );
+            }),
+          );
         }
       } finally {
         if (active) setLoadingStorage(false);

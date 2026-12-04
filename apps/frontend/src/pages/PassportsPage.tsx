@@ -518,6 +518,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                         <div>
                           <div className="text-sm font-semibold">{v.valve_tag}</div>
                           <div className="text-xs text-zinc-500 mt-0.5">
+                            {v.secondary_reference ? `${v.secondary_reference} · ` : ''}
                             {v.manufacturer || '—'} · {v.valve_size || '—'}
                           </div>
                         </div>
@@ -551,6 +552,11 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h2 className="text-xl font-semibold">{activePassport.valve.valve_tag}</h2>
+                {activePassport.valve.secondary_reference && (
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+                    Ref: {activePassport.valve.secondary_reference}
+                  </span>
+                )}
                 <span className="text-xs px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300">
                   {activePassport.passport.passport_number}
                 </span>
