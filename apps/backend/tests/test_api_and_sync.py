@@ -77,6 +77,15 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         items = valves.json()
         self.assertEqual(len(items), 5)
         self.assertIsNotNone(items[0]["passport_number"])
+        self.assertTrue(items[0]["valve_tag"].startswith("IVLMF-"))
+        self.assertTrue(items[0]["secondary_reference"].startswith("RV-"))
+
+        all_valves = self.client.get("/api/valves", params={"limit": 200})
+        self.assertEqual(all_valves.status_code, 200)
+        for v in all_valves.json():
+            sec = (v.get("secondary_reference") or "").upper()
+            self.assertFalse(sec.startswith("SN-"))
+            self.assertFalse(sec.startswith("ROW-"))
 
     def test_case_1_qr_scan_existing_history_and_followup_test(self) -> None:
         # Scan via full QR URI containing slashes

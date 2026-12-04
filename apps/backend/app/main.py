@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import get_ai_engine, get_db
@@ -227,13 +227,23 @@ def _resolve_passport_and_valve(
         if valve is not None:
             return passport, valve
 
-    # 3. Try valve_tag (e.g. "RV-1936" or "1936" -> "RV-1936")
-    candidates = [upper_token]
-    if not upper_token.startswith("RV-") and not upper_token.startswith("SN-"):
-        candidates.append(f"RV-{upper_token}")
+    # 3. Try valve_tag or secondary_reference (e.g. "IVLMF-000001", "RV-1936", "1936", or legacy "DVP-RV-1936")
+    lookup_base = upper_token[4:] if upper_token.startswith("DVP-") else upper_token
+    candidates = [upper_token, lookup_base]
+    if (
+        not lookup_base.startswith("RV-")
+        and not lookup_base.startswith("SN-")
+        and not lookup_base.startswith("IVLMF-")
+    ):
+        candidates.append(f"RV-{lookup_base}")
 
     valve = session.scalar(
-        select(Valve).where(func.upper(Valve.valve_tag).in_(candidates))
+        select(Valve).where(
+            or_(
+                func.upper(Valve.valve_tag).in_(candidates),
+                func.upper(Valve.secondary_reference).in_(candidates),
+            )
+        )
     )
     if valve is not None:
         passport = session.scalar(
@@ -410,6 +420,7 @@ def _build_passport_detail(
         valve=ValveSummary(
             valve_id=valve.valve_id,
             valve_tag=valve.valve_tag,
+            secondary_reference=valve.secondary_reference,
             manufacturer=valve.manufacturer,
             model_number=valve.model_number,
             serial_number=valve.serial_number,
@@ -538,12 +549,24 @@ def list_valves(
         select(Valve, DigitalValvePassport, DigitalTwinState)
         .outerjoin(DigitalValvePassport, DigitalValvePassport.valve_id == Valve.valve_id)
         .outerjoin(DigitalTwinState, DigitalTwinState.valve_id == Valve.valve_id)
+        .where(
+            ~Valve.valve_tag.ilike("SN-%"),
+            ~Valve.valve_tag.ilike("ROW-%"),
+            or_(
+                Valve.secondary_reference.is_(None),
+                and_(
+                    ~Valve.secondary_reference.ilike("SN-%"),
+                    ~Valve.secondary_reference.ilike("ROW-%"),
+                ),
+            ),
+        )
     )
     if q:
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(
             or_(
                 Valve.valve_tag.ilike(pattern),
+                Valve.secondary_reference.ilike(pattern),
                 Valve.manufacturer.ilike(pattern),
                 Valve.serial_number.ilike(pattern),
                 DigitalValvePassport.passport_number.ilike(pattern),
@@ -569,6 +592,7 @@ def list_valves(
             ValveListItem(
                 valve_id=valve.valve_id,
                 valve_tag=valve.valve_tag,
+                secondary_reference=valve.secondary_reference,
                 passport_id=passport.passport_id if passport else None,
                 passport_number=passport.passport_number if passport else None,
                 manufacturer=valve.manufacturer,
@@ -635,6 +659,7 @@ def create_passport(
     valve = Valve(
         valve_id=uuid4(),
         valve_tag=tag,
+        secondary_reference=req.secondary_reference.strip() if req.secondary_reference else None,
         manufacturer=req.manufacturer,
         model_number=req.model_number,
         serial_number=req.serial_number.strip() if req.serial_number else None,
