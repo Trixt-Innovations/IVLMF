@@ -1,23 +1,31 @@
 import { useId, useState } from 'react';
 import { toast } from 'sonner';
 import { BenchTestForm } from '@/components/passports/BenchTestForm';
+import { PhysicsPlausibilityCard } from '@/components/passports/PhysicsPlausibilityCard';
 import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
 import { previewStatelessInference } from '@/lib/api';
+import { evaluateBenchPhysicsClient } from '@/lib/physics';
 import type { BenchTestPayload, InferenceResultOut } from '@/lib/types';
 
 export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean }) {
   const baseId = useId();
   const [manufacturer, setManufacturer] = useState('Anderson Greenwood');
   const [valveSize, setValveSize] = useState('2J3');
+  const [sizeTouched, setSizeTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastPayload, setLastPayload] = useState<BenchTestPayload | null>(null);
   const [preview, setPreview] = useState<InferenceResultOut | null>(null);
+
+  const sizeFlag = sizeTouched
+    ? evaluateBenchPhysicsClient({ setPressure: null, valveSize }).flaggedFields.valve_size
+    : null;
 
   const handlePreview = async (payload: BenchTestPayload) => {
     if (!payload.set_pressure) {
       toast.error('Set pressure is required');
       return;
     }
+    setSizeTouched(true);
     setSubmitting(true);
     try {
       const res = await previewStatelessInference({
@@ -28,12 +36,32 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
       });
       setLastPayload(payload);
       setPreview(res);
+      if (res.physics?.status === 'IMPLAUSIBLE') {
+        toast.warning('Physics plausibility violation detected — marked INVALID');
+      } else if (res.physics?.status === 'SUSPICIOUS') {
+        toast.warning('Physics warning flagged — marked PROVISIONAL');
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Preview failed');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const resolvedPhysics =
+    preview && lastPayload
+      ? (preview.physics ??
+        evaluateBenchPhysicsClient({
+          setPressure: lastPayload.set_pressure ?? null,
+          pop1: lastPayload.pop_1 ?? null,
+          pop2: lastPayload.pop_2 ?? null,
+          reseatPressure: lastPayload.reseat_pressure ?? null,
+          hgt1: lastPayload.hgt_1 ?? null,
+          hgt2: lastPayload.hgt_2 ?? null,
+          pop1FailFlag: lastPayload.pop_1_text_fail_flag ?? false,
+          valveSize,
+        }).summary)
+      : null;
 
   return (
     <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
@@ -65,15 +93,22 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
               autoCorrect="off"
               autoCapitalize="characters"
               spellCheck={false}
+              aria-invalid={sizeFlag === 'CRITICAL' ? 'true' : 'false'}
               value={valveSize}
               onChange={(e) => setValveSize(e.target.value)}
-              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#DC3545]/50"
+              onBlur={() => setSizeTouched(true)}
+              className={`w-full rounded-xl border px-3.5 py-2 text-sm focus:outline-none focus:ring-2 ${
+                sizeFlag === 'CRITICAL'
+                  ? 'border-[#DC3545] bg-red-50/50 dark:bg-red-950/20 focus:ring-[#DC3545]/50'
+                  : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-950/70 focus:ring-[#DC3545]/50'
+              }`}
             />
           </div>
         </div>
 
         <BenchTestForm
           defaultSetPressure={35}
+          valveSize={sizeTouched ? valveSize : null}
           submitLabel={jetsonReachable ? 'Preview AI Result' : 'Jetson Offline'}
           submitting={submitting || !jetsonReachable}
           onSubmit={handlePreview}
@@ -157,9 +192,25 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
                   </span>
                 </div>
                 <p className="text-xs text-zinc-500">
-                  {preview.rul
-                    ? `${preview.rul.confidence_level.toFixed(0)}% CI: ${preview.rul.lower_bound_days}–${preview.rul.upper_bound_days} days`
-                    : 'Provisional RUL'}
+                  {preview.rul ? (
+                    <>
+                      {preview.rul.confidence_level.toFixed(0)}% CI: {preview.rul.lower_bound_days}–
+                      {preview.rul.upper_bound_days}d ·{' '}
+                      <span
+                        className={
+                          preview.rul.validity_status === 'INVALID'
+                            ? 'font-semibold text-[#DC3545]'
+                            : preview.rul.validity_status === 'PROVISIONAL'
+                              ? 'font-medium text-amber-600 dark:text-amber-400'
+                              : ''
+                        }
+                      >
+                        {preview.rul.validity_status}
+                      </span>
+                    </>
+                  ) : (
+                    'Provisional RUL'
+                  )}
                 </p>
               </div>
 
@@ -183,6 +234,21 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
                   Next-visit risk {(preview.next_visit_failure_prob * 100).toFixed(1)}%
                 </p>
               </div>
+            </div>
+
+            {resolvedPhysics && <PhysicsPlausibilityCard physics={resolvedPhysics} />}
+
+            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">Technical Justification</h2>
+                <span className="text-xs text-zinc-500">
+                  Priority: {preview.recommendation.risk_priority} · Due in{' '}
+                  {preview.recommendation.due_in_days}d
+                </span>
+              </div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                {preview.recommendation.technical_justification}
+              </p>
             </div>
           </div>
         )

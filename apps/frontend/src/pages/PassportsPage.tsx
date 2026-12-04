@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { BenchTestForm } from '@/components/passports/BenchTestForm';
 import { CreatePassportDialog } from '@/components/passports/CreatePassportDialog';
 import { HistoricalBackfillForm } from '@/components/passports/HistoricalBackfillForm';
+import { PhysicsPlausibilityCard } from '@/components/passports/PhysicsPlausibilityCard';
 import { QrScannerDialog } from '@/components/passports/QrScannerDialog';
 import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
 import { Button } from '@/components/ui/button';
@@ -14,10 +15,12 @@ import {
   submitBenchTestOnJetson,
   updateRecommendationDecisionOnJetson,
 } from '@/lib/api';
+import { evaluateBenchPhysicsClient } from '@/lib/physics';
 import { lookupOfflinePassport } from '@/lib/tablet-db';
 import type {
   BenchTestPayload,
   PassportDetailResponse,
+  PhysicsPlausibilityOut,
   PredictionOut,
   ValveListItem,
 } from '@/lib/types';
@@ -182,11 +185,26 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
       const identifier =
         activePassport.passport.passport_number ?? activePassport.passport.passport_id;
       const res = await submitBenchTestOnJetson(identifier, payload);
-      toast.success(
-        `${res.inference.predicted_condition} · Health ${(
-          res.inference.fused_health_index * 100
-        ).toFixed(1)}%`,
-      );
+      const physStatus = res.inference.physics?.status ?? 'PLAUSIBLE';
+      if (physStatus === 'IMPLAUSIBLE') {
+        toast.warning(
+          `Physics IMPLAUSIBLE (marked INVALID) · ML ${res.inference.predicted_condition} ${(
+            res.inference.fused_health_index * 100
+          ).toFixed(1)}%`,
+        );
+      } else if (physStatus === 'SUSPICIOUS') {
+        toast.warning(
+          `Physics Warning (PROVISIONAL) · ${res.inference.predicted_condition} ${(
+            res.inference.fused_health_index * 100
+          ).toFixed(1)}%`,
+        );
+      } else {
+        toast.success(
+          `${res.inference.predicted_condition} · Health ${(
+            res.inference.fused_health_index * 100
+          ).toFixed(1)}%`,
+        );
+      }
       await loadPassport(identifier);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Inference failed');
@@ -266,17 +284,53 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
         execution_provider?: string;
         is_cold_start?: boolean;
         features?: Record<string, unknown>;
+        physics?: PhysicsPlausibilityOut;
       }
     | undefined;
   const condRef = latestConditionPred?.input_data_reference as
     | {
         probabilities?: Record<string, number>;
         features?: Record<string, unknown>;
+        physics?: PhysicsPlausibilityOut;
       }
     | undefined;
 
   const engineeredFeatures = primaryRef?.features ?? condRef?.features ?? {};
   const conditionProbs = condRef?.probabilities ?? {};
+
+  const inServiceCreep =
+    typeof engineeredFeatures.in_service_height_creep_mm === 'number'
+      ? engineeredFeatures.in_service_height_creep_mm
+      : null;
+
+  const inspectedPhysics: PhysicsPlausibilityOut | null = activePassport
+    ? (primaryRef?.physics ??
+      condRef?.physics ??
+      evaluateBenchPhysicsClient({
+        setPressure:
+          inspectedBench?.required_set_pressure ?? activePassport.valve.set_pressure,
+        pop1: inspectedBench?.pop_1_pressure ?? null,
+        pop2: inspectedBench?.pop_2_pressure ?? null,
+        reseatPressure: inspectedBench?.reseat_pressure ?? null,
+        hgt1: inspectedBench?.height_1_mm ?? null,
+        hgt2: inspectedBench?.height_2_mm ?? null,
+        pop1FailFlag: inspectedBench?.pop_1_text_fail_flag ?? false,
+        valveSize: activePassport.valve.valve_size,
+        orificeDesignation: activePassport.valve.orifice_designation,
+        prevHgt2:
+          inspectedBench?.height_1_mm !== null &&
+          inspectedBench?.height_1_mm !== undefined &&
+          inServiceCreep !== null
+            ? inspectedBench.height_1_mm - inServiceCreep
+            : null,
+      }).summary)
+    : null;
+
+  const latestPrevHgt2 =
+    activePassport && activePassport.visits.length > 0
+      ? (activePassport.visits[activePassport.visits.length - 1].bench_test?.height_2_mm ??
+        null)
+      : null;
 
   const healthOnnxVal = primaryHealthPred?.predicted_value ?? null;
   const fusedHealthVal =
@@ -307,11 +361,8 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
   const rulMonths = matchedRul?.predicted_rul_months ?? Number((rulDays / 30.44).toFixed(1));
   const rulConfidence = matchedRul?.confidence_level ?? 90;
   const rulDegRate = matchedRul?.degradation_rate_per_day ?? null;
-
-  const inServiceCreep =
-    typeof engineeredFeatures.in_service_height_creep_mm === 'number'
-      ? engineeredFeatures.in_service_height_creep_mm
-      : null;
+  const rulValidity =
+    matchedRul?.prediction_validity_status ?? inspectedPhysics?.validity_impact ?? 'VALID';
 
   return (
     <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
@@ -547,6 +598,9 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                   </h3>
                   <BenchTestForm
                     defaultSetPressure={activePassport.valve.set_pressure}
+                    valveSize={activePassport.valve.valve_size}
+                    orificeDesignation={activePassport.valve.orifice_designation}
+                    prevHgt2={latestPrevHgt2}
                     submitting={submitting}
                     onCancel={() => setShowFollowUpForm(false)}
                     onSubmit={handleNewTestSubmit}
@@ -623,7 +677,18 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                         </span>
                       </div>
                       <p className="text-xs text-zinc-500">
-                        {rulConfidence.toFixed(0)}% Confidence
+                        {rulConfidence.toFixed(0)}% Confidence ·{' '}
+                        <span
+                          className={
+                            rulValidity === 'INVALID'
+                              ? 'font-semibold text-[#DC3545]'
+                              : rulValidity === 'PROVISIONAL'
+                                ? 'font-medium text-amber-600 dark:text-amber-400'
+                                : ''
+                          }
+                        >
+                          {rulValidity}
+                        </span>
                       </p>
                     </div>
 
@@ -659,6 +724,9 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                       </p>
                     </div>
                   </div>
+
+                  {/* Physics-Informed Plausibility & Residual Check */}
+                  {inspectedPhysics && <PhysicsPlausibilityCard physics={inspectedPhysics} />}
 
                   {/* Detailed 5-Model AI Inference & RUL Telemetry Breakdown */}
                   <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
@@ -982,6 +1050,8 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                   <h3 className="text-sm font-semibold">New Bench Test</h3>
                   <BenchTestForm
                     defaultSetPressure={activePassport.valve.set_pressure}
+                    valveSize={activePassport.valve.valve_size}
+                    orificeDesignation={activePassport.valve.orifice_designation}
                     submitting={submitting}
                     onCancel={() => setEmptyFlowMode('choose')}
                     onSubmit={handleNewTestSubmit}
