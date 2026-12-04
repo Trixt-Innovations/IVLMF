@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -7,8 +8,10 @@ import { HistoricalBackfillForm } from '@/components/passports/HistoricalBackfil
 import { PassportQrCode } from '@/components/passports/PassportQrCode';
 import { PhysicsPlausibilityCard } from '@/components/passports/PhysicsPlausibilityCard';
 import { QrScannerDialog } from '@/components/passports/QrScannerDialog';
+import { RulValidityContent } from '@/components/passports/RulValidityTooltip';
 import { ValveCrossSectionTwin } from '@/components/twin/ValveCrossSectionTwin';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/tooltip';
 import {
   backfillHistoryOnJetson,
   fetchValves,
@@ -104,6 +107,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
     async (code: string) => {
       const clean = code.trim();
       if (!clean) return;
+      const wantsAddTest = searchParams.get('addTest') === '1';
       setLoading(true);
       try {
         const detail = await lookupPassportOnJetson(clean);
@@ -113,8 +117,8 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
         );
         setDecisionComment(detail.recommendations[0]?.decision_comments ?? '');
         setOfflineSource(false);
-        setEmptyFlowMode('choose');
-        setShowFollowUpForm(false);
+        setEmptyFlowMode(wantsAddTest && !detail.has_history ? 'new-test' : 'choose');
+        setShowFollowUpForm(wantsAddTest && detail.has_history);
         setSearchParams({ code: detail.passport.passport_number ?? detail.valve.valve_tag });
       } catch {
         const cached = await lookupOfflinePassport(clean);
@@ -137,7 +141,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
         setLoading(false);
       }
     },
-    [setSearchParams],
+    [searchParams, setSearchParams],
   );
 
   useEffect(() => {
@@ -724,39 +728,47 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                     </div>
 
                     {/* 2. Remaining Useful Life (RUL) */}
-                    <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
-                      <span className="text-xs font-medium text-zinc-500">
-                        Remaining Useful Life
-                      </span>
-                      <div
-                        className={`text-3xl font-semibold ${
-                          rulDays === 0
-                            ? 'text-[#DC3545]'
-                            : rulDays < 180
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-zinc-900 dark:text-zinc-100'
-                        }`}
-                      >
-                        {rulDays}d{' '}
-                        <span className="text-sm font-normal text-zinc-500">
-                          (~{rulMonths} mo)
-                        </span>
-                      </div>
-                      <p className="text-xs text-zinc-500">
-                        {rulConfidence.toFixed(0)}% Confidence ·{' '}
-                        <span
-                          className={
-                            rulValidity === 'INVALID'
-                              ? 'font-semibold text-[#DC3545]'
-                              : rulValidity === 'PROVISIONAL'
-                                ? 'font-medium text-amber-600 dark:text-amber-400'
-                                : ''
-                          }
+                    <Tooltip
+                      content={<RulValidityContent validity={rulValidity} />}
+                      className="block h-full"
+                    >
+                      <div className="h-full rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 hover:border-zinc-300 dark:hover:border-zinc-700 backdrop-blur-sm p-6 space-y-2 cursor-pointer transition-colors">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-zinc-500">
+                            Remaining Useful Life
+                          </span>
+                          <Info className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+                        </div>
+                        <div
+                          className={`text-3xl font-semibold ${
+                            rulDays === 0
+                              ? 'text-[#DC3545]'
+                              : rulDays < 180
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-zinc-900 dark:text-zinc-100'
+                          }`}
                         >
-                          {rulValidity}
-                        </span>
-                      </p>
-                    </div>
+                          {rulDays}d{' '}
+                          <span className="text-sm font-normal text-zinc-500">
+                            (~{rulMonths} mo)
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-500">
+                          {rulConfidence.toFixed(0)}% Confidence ·{' '}
+                          <span
+                            className={
+                              rulValidity === 'INVALID'
+                                ? 'font-semibold text-[#DC3545]'
+                                : rulValidity === 'PROVISIONAL'
+                                  ? 'font-medium text-amber-600 dark:text-amber-400'
+                                  : 'font-medium text-emerald-700 dark:text-emerald-400'
+                            }
+                          >
+                            {rulValidity}
+                          </span>
+                        </p>
+                      </div>
+                    </Tooltip>
 
                     {/* 3. Predicted Condition */}
                     <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
@@ -841,69 +853,222 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                         <span className="text-xs font-medium text-zinc-500">
                           RUL &amp; Anomaly Diagnostics
                         </span>
-                        <div className="grid grid-cols-3 gap-2.5 text-xs">
-                          <div className="rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/50 p-3 space-y-1">
-                            <div className="text-[11px] text-zinc-500">Wear Rate</div>
-                            <div className="text-sm font-semibold">
-                              {rulDegRate !== null
-                                ? `${(rulDegRate * 1000).toFixed(2)}‰/d`
-                                : `${(
-                                    ((1 - (fusedHealthVal ?? 0.9)) / Math.max(rulDays, 30)) *
-                                    1000
-                                  ).toFixed(2)}%/d`}
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <Tooltip
+                            content={
+                              <div className="space-y-1">
+                                <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                                  Wear Rate (‰/day)
+                                </p>
+                                <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                                  Projected daily drop in Health Index (in parts per thousand per
+                                  day), scaled by failure risk, drift, and creep to estimate RUL down
+                                  to the 45% threshold.
+                                </p>
+                              </div>
+                            }
+                            className="block"
+                          >
+                            <div className="rounded-xl border border-zinc-200/70 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-950/50 p-3 space-y-1 cursor-pointer transition-colors">
+                              <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-500">
+                                <span>Wear Rate</span>
+                                <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                              </div>
+                              <div className="text-sm font-semibold">
+                                {rulDegRate !== null
+                                  ? `${(rulDegRate * 1000).toFixed(2)}‰/d`
+                                  : `${(
+                                      ((1 - (fusedHealthVal ?? 0.9)) / Math.max(rulDays, 30)) *
+                                      1000
+                                    ).toFixed(2)}%/d`}
+                              </div>
                             </div>
-                          </div>
-                          <div className="rounded-xl border border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-950/50 p-3 space-y-1">
-                            <div className="text-[11px] text-zinc-500">Anomaly Score</div>
-                            <div className="text-sm font-semibold">
-                              {latestAnomalyPred?.predicted_value !== null &&
-                              latestAnomalyPred?.predicted_value !== undefined
-                                ? latestAnomalyPred.predicted_value.toFixed(3)
-                                : '—'}
+                          </Tooltip>
+
+                          <Tooltip
+                            content={
+                              <div className="space-y-1">
+                                <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                                  Anomaly Score (Isolation Forest)
+                                </p>
+                                <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                                  Measures how typical this bench-test signature is compared to
+                                  normal valves. Positive (≥ 0) is normal; negative (&lt; 0) flags an
+                                  unusual pattern.
+                                </p>
+                              </div>
+                            }
+                            className="block"
+                          >
+                            <div className="rounded-xl border border-zinc-200/70 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-950/50 p-3 space-y-1 cursor-pointer transition-colors">
+                              <div className="flex items-center justify-between gap-1 text-[11px] text-zinc-500">
+                                <span>Anomaly Score</span>
+                                <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                              </div>
+                              <div className="text-sm font-semibold">
+                                {latestAnomalyPred?.predicted_value !== null &&
+                                latestAnomalyPred?.predicted_value !== undefined
+                                  ? latestAnomalyPred.predicted_value.toFixed(3)
+                                  : '—'}
+                              </div>
                             </div>
-                          </div>
+                          </Tooltip>
                         </div>
                       </div>
                     </div>
 
                     {/* Engineered Bench-Test Features */}
                     <div className="pt-3 border-t border-zinc-100 dark:border-zinc-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-                      <div>
-                        <span className="text-zinc-500 block">1st Pop Drift</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.first_pop_drift_pct, 2, '%')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-500 block">Repeatability</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.pop_repeatability_pct, 2, '%')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-500 block">Blowdown</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.blowdown_pct, 2, '%')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-500 block">Height Delta</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.height_delta_mm, 2, ' mm')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-500 block">In-Service Creep</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.in_service_height_creep_mm, 2, ' mm')}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-500 block">Service Interval</span>
-                        <span className="font-semibold">
-                          {fmtNum(engineeredFeatures.interval_days, 0, ' d')}
-                        </span>
-                      </div>
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              1st Pop Drift
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Percentage difference between 1st pop pressure and nameplate set
+                              pressure. ASME/API tolerance is within ±3%.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            1st Pop Drift
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.first_pop_drift_pct, 2, '%')}
+                          </span>
+                        </div>
+                      </Tooltip>
+
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              Repeatability
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Absolute difference between 1st and 2nd pop pressures as a percentage
+                              of set pressure. Lower values indicate stable opening.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            Repeatability
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.pop_repeatability_pct, 2, '%')}
+                          </span>
+                        </div>
+                      </Tooltip>
+
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              Blowdown
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Pressure drop from set pressure to reseat pressure (%). Nominal band
+                              is 4–12%; too low risks chatter, too high wastes product.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            Blowdown
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.blowdown_pct, 2, '%')}
+                          </span>
+                        </div>
+                      </Tooltip>
+
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              Height Delta (H2 − H1)
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Change in adjusting-screw height during this bench test. Negative
+                              means tightened down (higher pop); positive means backed out.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            Height Delta
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.height_delta_mm, 2, ' mm')}
+                          </span>
+                        </div>
+                      </Tooltip>
+
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              In-Service Creep
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Shift in as-found screw height (H1) compared to the previous visit&apos;s
+                              as-left height (H2). Large shifts indicate spring relaxation or
+                              unlogged tampering.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            In-Service Creep
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.in_service_height_creep_mm, 2, ' mm')}
+                          </span>
+                        </div>
+                      </Tooltip>
+
+                      <Tooltip
+                        content={
+                          <div className="space-y-1">
+                            <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                              Service Interval
+                            </p>
+                            <p className="text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                              Number of days elapsed between the previous workshop visit and this
+                              test.
+                            </p>
+                          </div>
+                        }
+                        className="block"
+                      >
+                        <div className="cursor-pointer rounded-lg p-1.5 -m-1.5 hover:bg-zinc-100/70 dark:hover:bg-zinc-800/50 transition-colors">
+                          <span className="text-zinc-500 inline-flex items-center gap-1">
+                            Service Interval
+                            <Info className="w-3 h-3 text-zinc-400" aria-hidden="true" />
+                          </span>
+                          <span className="font-semibold block">
+                            {fmtNum(engineeredFeatures.interval_days, 0, ' d')}
+                          </span>
+                        </div>
+                      </Tooltip>
                     </div>
                   </div>
                 </div>
