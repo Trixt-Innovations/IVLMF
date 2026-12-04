@@ -273,6 +273,7 @@ def compute_feature_row(
         "set_pressure": set_p,
         "pop_1": pop_1,
         "pop_2": pop_2,
+        "reseat_pressure": reseat_p,
         "hgt_1": hgt_1,
         "hgt_2": hgt_2,
         "first_pop_drift_pct": first_pop_drift_pct,
