@@ -4,7 +4,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Annotated, AsyncIterator
+from typing import Annotated, Any, AsyncIterator
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -35,6 +35,7 @@ from app.schemas import (
     PassportCreateRequest,
     PassportDetailResponse,
     PassportSummary,
+    PhysicsPlausibilityOut,
     PredictionOut,
     RecommendationDecisionRequest,
     RecommendationOut,
@@ -68,6 +69,7 @@ from app.services.inference import (
     get_inference_engine,
     record_new_test_and_infer,
 )
+from app.services.physics import evaluate_physics_plausibility
 from app.services.sync import (
     acknowledge_sync_batch,
     export_delta_bundle,
@@ -157,6 +159,7 @@ def _to_inference_out(res_obj: PersistedVisitPrediction) -> VisitPredictionRespo
                 validity_status=inf.rul.validity_status,
                 failure_criterion=inf.rul.failure_criterion,
             ),
+            physics=PhysicsPlausibilityOut(**inf_dict["physics"]),
         ),
     )
 
@@ -386,6 +389,23 @@ def _build_passport_detail(
             )
         )
 
+    visit_reseat_by_id: dict[str, float | None] = {
+        str(v.visit_id): (v.bench_test.reseat_pressure if v.bench_test is not None else None)
+        for v in visits_out
+    }
+
+    def _enrich_pred_ref(raw_ref: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not isinstance(raw_ref, dict):
+            return raw_ref
+        if "physics" in raw_ref or not isinstance(raw_ref.get("features"), dict):
+            return raw_ref
+        feat_copy = dict(raw_ref["features"])
+        vid = str(raw_ref.get("visit_id") or "")
+        if feat_copy.get("reseat_pressure") is None and vid in visit_reseat_by_id:
+            feat_copy["reseat_pressure"] = visit_reseat_by_id[vid]
+        phys_summary = evaluate_physics_plausibility(feat_copy)
+        return {**raw_ref, "physics": phys_summary.to_dict()}
+
     return PassportDetailResponse(
         valve=ValveSummary(
             valve_id=valve.valve_id,
@@ -444,7 +464,7 @@ def _build_passport_detail(
                 predicted_value=_f(p.predicted_value),
                 predicted_unit=p.predicted_unit,
                 inference_latency_ms=_f(p.inference_latency_ms),
-                input_data_reference=p.input_data_reference,
+                input_data_reference=_enrich_pred_ref(p.input_data_reference),
                 prediction_status=p.prediction_status,
                 expert_review_status=p.expert_review_status,
                 data_origin=p.data_origin,
@@ -828,6 +848,7 @@ def stateless_predict_preview(
             validity_status=inf.rul.validity_status,
             failure_criterion=inf.rul.failure_criterion,
         ),
+        physics=PhysicsPlausibilityOut(**inf_dict["physics"]),
     )
 
 

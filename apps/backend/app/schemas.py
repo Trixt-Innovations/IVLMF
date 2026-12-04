@@ -272,6 +272,48 @@ class RULSummaryOut(BaseModel):
     failure_criterion: str
 
 
+class PhysicsViolationOut(BaseModel):
+    code: str
+    law: str
+    severity: Literal["CRITICAL", "WARNING"]
+    likely_cause: Literal[
+        "DATA_OR_GAUGE_ERROR",
+        "MECHANICAL_FAULT",
+        "EITHER_DATA_OR_MECHANICAL",
+    ]
+    message: str
+    guidance: str
+
+
+class PhysicsResidualsOut(BaseModel):
+    active_pop_pressure_bar: float | None = None
+    pop_to_reseat_margin_bar: float | None = None
+    actual_pop_blowdown_pct: float | None = None
+    pop_adjustment_delta_bar: float | None = None
+    pop_adjustment_delta_pct: float | None = None
+    screw_adjustment_delta_mm: float | None = None
+    effective_spring_rate_bar_per_mm: float | None = None
+    effective_spring_rate_pct_per_mm: float | None = None
+    hooke_law_consistent: bool | None = None
+    estimated_orifice_area_mm2: float | None = None
+    estimated_spring_preload_kn: float | None = None
+
+
+class PhysicsPlausibilityOut(BaseModel):
+    status: Literal["PLAUSIBLE", "SUSPICIOUS", "IMPLAUSIBLE"]
+    validity_impact: Literal["VALID", "PROVISIONAL", "INVALID"]
+    primary_attribution: Literal[
+        "NONE",
+        "DATA_OR_GAUGE_ERROR",
+        "MECHANICAL_FAULT",
+        "EITHER_DATA_OR_MECHANICAL",
+    ]
+    checks_run: int
+    summary: str
+    violations: list[PhysicsViolationOut] = Field(default_factory=list)
+    residuals: PhysicsResidualsOut
+
+
 class InferenceResultOut(BaseModel):
     health_index_onnx: float
     health_index_gbdt: float
@@ -289,6 +331,7 @@ class InferenceResultOut(BaseModel):
     engineered_features: dict[str, Any]
     recommendation: RecommendationSummaryOut
     rul: RULSummaryOut
+    physics: PhysicsPlausibilityOut
 
 
 class VisitPredictionResponse(BaseModel):

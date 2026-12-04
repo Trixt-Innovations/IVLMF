@@ -43,6 +43,10 @@ from app.services.features import (
     get_previous_visit_context,
     test_record_to_bench_input,
 )
+from app.services.physics import (
+    PhysicsPlausibilitySummary,
+    evaluate_physics_plausibility,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_JETSON_DIR = REPO_ROOT / "artifacts" / "jetson_pytorch"
@@ -118,10 +122,15 @@ class InferenceResult:
     engineered_features: dict[str, Any]
     recommendation: RecommendationSummary
     rul: RULSummary
+    physics: PhysicsPlausibilitySummary
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["engineered_features"] = _sanitize_json_dict(self.engineered_features)
+        if isinstance(data.get("physics"), dict) and isinstance(
+            data["physics"].get("residuals"), dict
+        ):
+            data["physics"]["residuals"] = _sanitize_json_dict(data["physics"]["residuals"])
         return data
 
 
@@ -143,6 +152,7 @@ def derive_recommendation(
     next_visit_failure_prob: float,
     is_anomaly: bool,
     features: dict[str, Any],
+    physics: PhysicsPlausibilitySummary | None = None,
 ) -> RecommendationSummary:
     reasons: list[str] = []
     drift = features.get("abs_first_pop_drift_pct")
@@ -158,8 +168,11 @@ def derive_recommendation(
     if is_anomaly:
         reasons.append("multivariate bench-test signature flagged as anomalous by Isolation Forest")
 
+    phys_notes = [v.message for v in physics.violations] if physics and physics.violations else []
+
     if predicted_condition == "FAILED" or fused_health_index < 0.45:
-        reason_str = "; ".join(reasons) or "severe bench-test failure / critically low health index"
+        combined_reasons = reasons + phys_notes
+        reason_str = "; ".join(combined_reasons) or "severe bench-test failure / critically low health index"
         return RecommendationSummary(
             recommended_action="REPAIR_OR_OVERHAUL",
             risk_priority="CRITICAL",
@@ -171,12 +184,39 @@ def derive_recommendation(
             ),
         )
 
+    if physics is not None and physics.status == "IMPLAUSIBLE":
+        phys_str = " ".join(phys_notes)
+        if physics.primary_attribution == "DATA_OR_GAUGE_ERROR":
+            return RecommendationSummary(
+                recommended_action="VERIFY_INSTRUMENTATION_AND_RETEST",
+                risk_priority="HIGH",
+                due_in_days=0,
+                technical_justification=(
+                    f"Physics plausibility check FAILED (validity INVALID; ML preview {predicted_condition}, "
+                    f"health index {fused_health_index:.3f}): {phys_str} "
+                    "Likely bench data-entry or pressure/caliper gauge error — verify recorded numbers "
+                    "and re-run bench test before releasing to service."
+                ),
+            )
+        return RecommendationSummary(
+            recommended_action="INVESTIGATE_DATA_OR_INTERNAL_FAULT",
+            risk_priority="HIGH",
+            due_in_days=0,
+            technical_justification=(
+                f"Physics plausibility check FAILED (validity INVALID; ML preview {predicted_condition}, "
+                f"health index {fused_health_index:.3f}): {phys_str} "
+                "First verify Pop/Height/Reseat entries and caliper datum; if measurements are confirmed "
+                "accurate, dismantle valve to inspect for spring yield/buckling or spindle galling."
+            ),
+        )
+
     if (
         predicted_condition == "SERVICE_OR_DRIFT"
         or next_visit_failure_prob >= 0.50
         or fused_health_index < 0.75
     ):
-        reason_str = "; ".join(reasons) or "elevated drift or next-visit failure risk"
+        combined_reasons = reasons + phys_notes
+        reason_str = "; ".join(combined_reasons) or "elevated drift or next-visit failure risk"
         return RecommendationSummary(
             recommended_action="SERVICE_AND_RECALIBRATE",
             risk_priority="HIGH",
@@ -185,6 +225,20 @@ def derive_recommendation(
                 f"Condition {predicted_condition} (health index {fused_health_index:.3f}, "
                 f"next-visit failure risk {next_visit_failure_prob:.1%}): {reason_str}. "
                 "Lap seat/disc, reset spring set pressure, and verify repeatability."
+            ),
+        )
+
+    if physics is not None and physics.status == "SUSPICIOUS":
+        combined_reasons = phys_notes + reasons
+        reason_str = " ".join(combined_reasons)
+        return RecommendationSummary(
+            recommended_action="VERIFY_CALIBRATION_AND_INSPECT",
+            risk_priority="MEDIUM",
+            due_in_days=30,
+            technical_justification=(
+                f"Nominal ML condition {predicted_condition} (health index {fused_health_index:.3f}), "
+                f"but physics plausibility flagged PROVISIONAL warning: {reason_str} "
+                "Confirm bench instrumentation/screw datum or inspect blowdown/seat behavior."
             ),
         )
 
@@ -205,7 +259,7 @@ def derive_recommendation(
         risk_priority="LOW",
         due_in_days=365,
         technical_justification=(
-            f"Valve within set-pressure, repeatability, and blowdown tolerances "
+            f"Valve within set-pressure, repeatability, blowdown, and Hooke's-law physics tolerances "
             f"(health index {fused_health_index:.3f}, next-visit failure risk {next_visit_failure_prob:.1%}). "
             "Cleared for standard service interval."
         ),
@@ -220,15 +274,26 @@ def derive_rul_prediction(
     is_anomaly: bool,
     is_cold_start: bool,
     features: dict[str, Any],
+    physics: PhysicsPlausibilitySummary | None = None,
 ) -> RULSummary:
-    """Compute Remaining Useful Life (RUL) in days/months with 90% confidence interval bounds."""
+    """Compute Remaining Useful Life (RUL) in days/months with confidence interval bounds."""
     failure_threshold_hi = 0.45
     degradation_indicator = round(max(0.0, 1.0 - fused_health_index), 6)
     failure_criterion = (
         "Health index < 0.45 or 1st pop set-pressure drift > 3% ASME/API tolerance"
     )
-    validity_status = "PROVISIONAL" if is_cold_start else "VALID"
-    confidence_level = 85.0 if is_cold_start else 90.0
+    if physics is not None and physics.status == "IMPLAUSIBLE":
+        validity_status = "INVALID"
+        confidence_level = 50.0
+        spread = 0.45
+    elif physics is not None and physics.status == "SUSPICIOUS":
+        validity_status = "PROVISIONAL"
+        confidence_level = 70.0 if is_cold_start else 75.0
+        spread = 0.32
+    else:
+        validity_status = "PROVISIONAL" if is_cold_start else "VALID"
+        confidence_level = 85.0 if is_cold_start else 90.0
+        spread = 0.28 if is_cold_start else 0.20
 
     if predicted_condition == "FAILED" or fused_health_index <= failure_threshold_hi:
         return RULSummary(
@@ -261,10 +326,16 @@ def derive_rul_prediction(
         else abs(float(creep))
     )
 
+    physics_mech_penalty = (
+        0.35
+        if physics is not None and physics.primary_attribution == "MECHANICAL_FAULT"
+        else 0.0
+    )
     hazard_multiplier = (
         1.0
         + 2.0 * next_visit_failure_prob
         + (0.50 if is_anomaly else 0.0)
+        + physics_mech_penalty
         + 0.35 * min(2.5, drift_val / 3.0)
         + 0.25 * min(2.0, creep_val / 1.0)
     )
@@ -272,7 +343,6 @@ def derive_rul_prediction(
     raw_days = health_margin / max(daily_rate, 1e-6)
     rul_days = int(np.clip(round(raw_days), 15, 730))
 
-    spread = 0.28 if is_cold_start else 0.20
     lower_days = max(1, int(round(rul_days * (1.0 - spread))))
     upper_days = min(1095, int(round(rul_days * (1.0 + spread))))
     rul_months = round(rul_days / 30.44, 1)
@@ -340,6 +410,8 @@ class EdgeInferenceEngine:
             "available_execution_providers": ort.get_available_providers(),
             "sklearn_models_loaded": ["model_b", "model_c", "model_d", "anomaly_if"],
             "onnx_input_dim": int(self.preprocess["input_dim"]),
+            "physics_engine_enabled": True,
+            "physics_engine_version": "prv_first_principles_v1",
         }
 
     def _prepare_onnx_tensor(self, feature_row: dict[str, Any]) -> np.ndarray:
@@ -434,6 +506,9 @@ class EdgeInferenceEngine:
         is_anomaly = bool(int(anom_model.predict(df_anom)[0]) == -1)
         anomaly_score = float(anom_model.decision_function(df_anom)[0])
 
+        # 5. First-Principles PRV Physics Plausibility & Residual Engine
+        physics = evaluate_physics_plausibility(feature_row)
+
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
 
         is_cold_start = bool(
@@ -447,6 +522,7 @@ class EdgeInferenceEngine:
             next_visit_failure_prob=next_fail_prob,
             is_anomaly=is_anomaly,
             features=feature_row,
+            physics=physics,
         )
         rul = derive_rul_prediction(
             fused_health_index=fused_health,
@@ -455,6 +531,7 @@ class EdgeInferenceEngine:
             is_anomaly=is_anomaly,
             is_cold_start=is_cold_start,
             features=feature_row,
+            physics=physics,
         )
 
         return InferenceResult(
@@ -474,6 +551,7 @@ class EdgeInferenceEngine:
             engineered_features=feature_row,
             recommendation=rec,
             rul=rul,
+            physics=physics,
         )
 
     def predict_for_valve_input(
@@ -579,6 +657,7 @@ def _persist_inference_for_visit_test(
     update_twin: bool = True,
 ) -> tuple[AIPrediction, MaintenanceRecommendation, int]:
     now_utc = datetime.now(timezone.utc)
+    physics_dict = inference.to_dict()["physics"]
     input_ref = {
         "visit_id": str(visit.visit_id),
         "visit_number": visit.visit_number,
@@ -586,6 +665,7 @@ def _persist_inference_for_visit_test(
         "is_cold_start": inference.is_cold_start,
         "execution_provider": inference.execution_provider,
         "features": _sanitize_json_dict(inference.engineered_features),
+        "physics": physics_dict,
     }
 
     # 1. Primary ONNX Edge Health Index prediction
@@ -706,6 +786,8 @@ def _persist_inference_for_visit_test(
             "predicted_rul_days": inference.rul.predicted_rul_days,
             "predicted_rul_months": inference.rul.predicted_rul_months,
             "failure_threshold_hi": inference.rul.failure_threshold_hi,
+            "physics_status": inference.physics.status,
+            "physics_attribution": inference.physics.primary_attribution,
         },
         data_origin=data_origin,
         created_at=now_utc,
@@ -762,7 +844,10 @@ def _persist_inference_for_visit_test(
             if inference.predicted_condition == "FAILED"
             else (
                 "IN_MAINTENANCE"
-                if inference.predicted_condition == "SERVICE_OR_DRIFT"
+                if (
+                    inference.predicted_condition == "SERVICE_OR_DRIFT"
+                    or inference.physics.status == "IMPLAUSIBLE"
+                )
                 else "IN_SERVICE"
             )
         )
@@ -830,6 +915,7 @@ def _persist_inference_for_visit_test(
                     "next_visit_failure_prob": inference.next_visit_failure_prob,
                     "predicted_rul_days": inference.rul.predicted_rul_days,
                     "is_anomaly": inference.is_anomaly,
+                    "physics_status": inference.physics.status,
                     "visit_number": visit.visit_number,
                     "recommended_action": inference.recommendation.recommended_action,
                 },
@@ -848,6 +934,7 @@ def _create_visit_and_test_rows(
     bench_input: BenchTestInput,
     visit_number: int,
     predicted_condition: str,
+    physics_status: str = "PLAUSIBLE",
     data_origin: str,
     work_order_number: str | None = None,
     removal_reason: str | None = None,
@@ -873,7 +960,11 @@ def _create_visit_and_test_rows(
     disposition = (
         "REJECTED"
         if predicted_condition == "FAILED"
-        else ("IN_PROGRESS" if predicted_condition == "SERVICE_OR_DRIFT" else "RELEASED_TO_SERVICE")
+        else (
+            "IN_PROGRESS"
+            if (predicted_condition == "SERVICE_OR_DRIFT" or physics_status == "IMPLAUSIBLE")
+            else "RELEASED_TO_SERVICE"
+        )
     )
 
     visit = WorkshopVisit(
@@ -894,7 +985,7 @@ def _create_visit_and_test_rows(
 
     if predicted_condition == "FAILED":
         test_result = "FAIL"
-    elif predicted_condition == "SERVICE_OR_DRIFT":
+    elif predicted_condition == "SERVICE_OR_DRIFT" or physics_status == "IMPLAUSIBLE":
         test_result = "INDETERMINATE"
     else:
         test_result = "PASS"
@@ -992,6 +1083,7 @@ def record_new_test_and_infer(
         bench_input=resolved_input,
         visit_number=next_visit_num,
         predicted_condition=inference.predicted_condition,
+        physics_status=inference.physics.status,
         data_origin=data_origin,
         work_order_number=work_order_number,
         removal_reason=removal_reason,
@@ -1087,6 +1179,7 @@ def backfill_historical_tests_and_infer(
             bench_input=resolved,
             visit_number=visit_num,
             predicted_condition=inference.predicted_condition,
+            physics_status=inference.physics.status,
             data_origin=data_origin,
         )
         pred_onnx, rec_row, twin_ver = _persist_inference_for_visit_test(
