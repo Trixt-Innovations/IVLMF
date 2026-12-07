@@ -1,4 +1,4 @@
-import { Home, Sun, Moon, ClipboardCheck, QrCode, RefreshCw } from 'lucide-react';
+import { Home, Sun, Moon, ClipboardCheck, QrCode, RefreshCw, Info } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { NetworkSettingsDialog } from '@/components/layout/NetworkSettingsDialog';
@@ -64,6 +64,7 @@ export default function AppShell({
     { name: 'Passports', mobileName: 'Passports', href: '/passports', icon: QrCode },
     { name: 'Test Preview', mobileName: 'Preview', href: '/bench-tests', icon: ClipboardCheck },
     { name: 'Cloud Sync', mobileName: 'Sync', href: '/sync', icon: RefreshCw },
+    { name: 'About', mobileName: 'About', href: '/about', icon: Info },
   ];
 
   const providerShort = jetsonHealth?.ai_engine.active_execution_provider
@@ -199,7 +200,7 @@ export default function AppShell({
         {/* Bottom Navbar (Smaller Screens Only) */}
         <nav
           aria-label="Mobile Primary"
-          className="lg:hidden border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md grid grid-cols-4 text-[10px] uppercase tracking-wider flex-shrink-0 pb-safe relative z-50"
+          className="lg:hidden border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md grid grid-cols-5 text-[10px] uppercase tracking-wider flex-shrink-0 pb-safe relative z-50"
         >
           {navItems.map((item) => {
             const isActive = pathname.startsWith(item.href);
