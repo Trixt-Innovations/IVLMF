@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import AppShell from '@/components/layout/AppShell';
 import type { HealthResponse } from '@/lib/types';
+import { AboutPage } from '@/pages/AboutPage';
 import { CloudSyncPage } from '@/pages/CloudSyncPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { PassportsPage } from '@/pages/PassportsPage';
@@ -39,6 +40,7 @@ export default function App() {
             path="/sync"
             element={<CloudSyncPage jetsonReachable={jetsonState.reachable} />}
           />
+          <Route path="/about" element={<AboutPage />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </AppShell>
