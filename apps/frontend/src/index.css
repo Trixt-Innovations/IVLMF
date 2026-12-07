@@ -37,6 +37,11 @@
   }
 }
 
+/* Display font for IVLMF brand wordmark */
+.font-display {
+  font-family: 'Syne', 'Arial Black', 'Impact', system-ui, sans-serif;
+}
+
 /* Native modal dialog scroll & backdrop rules */
 dialog:modal {
   overscroll-behavior: contain;

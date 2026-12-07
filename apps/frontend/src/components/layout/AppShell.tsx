@@ -84,12 +84,10 @@ export default function AppShell({
       <aside className="hidden lg:flex lg:flex-col lg:w-60 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-r border-zinc-200 dark:border-zinc-800 flex-shrink-0 relative z-30">
         {/* Logo */}
         <div className="h-14 px-5 flex items-center gap-3 border-b border-zinc-200 dark:border-zinc-800">
-          <Link to="/dashboard" className="flex items-center gap-3">
-            <img
-              src="/logo.svg"
-              alt="Trixt"
-              className="h-7 w-auto object-contain text-zinc-900 dark:text-zinc-100"
-            />
+          <Link to="/dashboard" className="flex items-center gap-2.5" aria-label="IVLMF Dashboard">
+            <span className="font-display text-2xl font-extrabold tracking-tight text-[#DC3545] leading-none select-none">
+              IVLMF
+            </span>
           </Link>
         </div>
 
@@ -146,12 +144,10 @@ export default function AppShell({
         <header className="bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800 px-4 md:px-6 h-14 flex items-center justify-between flex-shrink-0 relative z-50">
           {/* Mobile / Tablet-Portrait Logo */}
           <div className="flex items-center gap-3 lg:hidden">
-            <Link to="/dashboard" className="flex items-center">
-              <img
-                src="/logo.svg"
-                alt="Trixt"
-                className="h-6 w-auto object-contain text-zinc-900 dark:text-zinc-100"
-              />
+            <Link to="/dashboard" className="flex items-center" aria-label="IVLMF Dashboard">
+              <span className="font-display text-xl font-extrabold tracking-tight text-[#DC3545] leading-none select-none">
+                IVLMF
+              </span>
             </Link>
           </div>
 
