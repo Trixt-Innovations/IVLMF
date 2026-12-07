@@ -256,6 +256,21 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         self.assertEqual(preview.json()["predicted_condition"], "OK")
 
     def test_tablet_data_mule_sync_export_ack_incremental_and_import(self) -> None:
+        # Verify read-only paginated preview BEFORE export (must not create any PENDING SyncLog)
+        preview_p1 = self.client.get("/api/sync/preview", params={"limit": 2, "offset": 0})
+        self.assertEqual(preview_p1.status_code, 200)
+        p1_body = preview_p1.json()
+        self.assertGreaterEqual(p1_body["total_bundles"], 1)
+        self.assertGreater(p1_body["total_records"], 0)
+        self.assertLessEqual(len(p1_body["items"]), 2)
+        if p1_body["total_bundles"] > 2:
+            preview_p2 = self.client.get("/api/sync/preview", params={"limit": 2, "offset": 2})
+            self.assertEqual(preview_p2.status_code, 200)
+            self.assertNotEqual(
+                preview_p2.json()["items"][0]["test_id"],
+                p1_body["items"][0]["test_id"],
+            )
+
         # Clean any newly tested rows created by earlier tests in this class so we verify baseline seed state first
         exp_initial = self.client.get("/api/sync/export")
         self.assertEqual(exp_initial.status_code, 200)
