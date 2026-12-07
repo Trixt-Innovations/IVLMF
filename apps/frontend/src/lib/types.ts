@@ -216,6 +216,35 @@ export interface SyncAckResponse {
   retrained_models_count?: number;
 }
 
+export interface SyncPreviewItemOut {
+  test_id: string;
+  visit_id: string;
+  valve_id: string;
+  valve_tag: string;
+  secondary_reference?: string | null;
+  passport_number: string | null;
+  manufacturer: string | null;
+  visit_number: number;
+  test_date: string | null;
+  required_set_pressure: number | null;
+  pop_1_pressure: number | null;
+  pop_2_pressure: number | null;
+  reseat_pressure: number | null;
+  test_result: string | null;
+  predicted_condition: string | null;
+  recommended_action: string | null;
+  records_in_bundle: number;
+}
+
+export interface SyncPreviewResponse {
+  total_bundles: number;
+  total_records: number;
+  counts: Record<string, number>;
+  limit: number;
+  offset: number;
+  items: SyncPreviewItemOut[];
+}
+
 export interface SyncExportBundle {
   bundle_version: string;
   sync_id: string;

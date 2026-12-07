@@ -10,6 +10,7 @@ import type {
   SyncAckResponse,
   SyncExportBundle,
   SyncImportRequest,
+  SyncPreviewResponse,
   SyncStatusResponse,
   ValveListItem,
   VisitPredictionResponse,
@@ -143,6 +144,17 @@ export async function lookupPassportOnJetson(code: string): Promise<PassportDeta
 
 export async function fetchSyncStatus(): Promise<SyncStatusResponse> {
   return jetsonFetch<SyncStatusResponse>('/api/sync/status');
+}
+
+export async function fetchSyncPreview(
+  limit = 5,
+  offset = 0,
+): Promise<SyncPreviewResponse> {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  return jetsonFetch<SyncPreviewResponse>(`/api/sync/preview?${params.toString()}`);
 }
 
 export async function exportDeltaFromJetson(): Promise<SyncExportBundle> {
