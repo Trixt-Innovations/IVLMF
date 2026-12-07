@@ -398,6 +398,35 @@ class SyncStatusResponse(BaseModel):
     archived_model_versions: list[str] = Field(default_factory=list)
 
 
+class SyncPreviewItemOut(BaseModel):
+    test_id: UUID
+    visit_id: UUID
+    valve_id: UUID
+    valve_tag: str
+    secondary_reference: str | None = None
+    passport_number: str | None = None
+    manufacturer: str | None = None
+    visit_number: int
+    test_date: datetime | None = None
+    required_set_pressure: float | None = None
+    pop_1_pressure: float | None = None
+    pop_2_pressure: float | None = None
+    reseat_pressure: float | None = None
+    test_result: str | None = None
+    predicted_condition: str | None = None
+    recommended_action: str | None = None
+    records_in_bundle: int = 0
+
+
+class SyncPreviewResponse(BaseModel):
+    total_bundles: int
+    total_records: int
+    counts: dict[str, int]
+    limit: int
+    offset: int
+    items: list[SyncPreviewItemOut] = Field(default_factory=list)
+
+
 class SyncExportBundle(BaseModel):
     bundle_version: str = "1.0"
     sync_id: UUID

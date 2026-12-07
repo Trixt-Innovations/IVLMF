@@ -28,6 +28,8 @@ from app.schemas import (
     SyncImportRequest,
     SyncImportResponse,
     SyncLogOut,
+    SyncPreviewItemOut,
+    SyncPreviewResponse,
     SyncStatusResponse,
 )
 from app.services.retraining import (
@@ -311,6 +313,103 @@ def get_sync_status(session: Session) -> SyncStatusResponse:
             for log in recent_logs
         ],
         **lineage,
+    )
+
+
+def preview_pending_delta(
+    session: Session,
+    *,
+    limit: int = 10,
+    offset: int = 0,
+) -> SyncPreviewResponse:
+    """Return a read-only paginated preview of unsynced valve bench-test bundles waiting on Jetson."""
+    raw_groups = _collect_delta_rows(session, None)
+    counts = {key: len(items) for key, items in raw_groups.items()}
+    total_records = sum(counts.values())
+
+    valves_by_id = {v.valve_id: v for v in raw_groups["valves"]}
+    passports_by_valve = {p.valve_id: p for p in raw_groups["passports"]}
+    visits_by_id = {w.visit_id: w for w in raw_groups["visits"]}
+
+    preds_by_visit: dict[str, list[AIPrediction]] = {}
+    for p in raw_groups["ai_predictions"]:
+        ref = p.input_data_reference if isinstance(p.input_data_reference, dict) else {}
+        vid = str(ref.get("visit_id") or "")
+        if vid:
+            preds_by_visit.setdefault(vid, []).append(p)
+
+    recs_by_visit: dict[UUID, list[MaintenanceRecommendation]] = {}
+    for r in raw_groups["recommendations"]:
+        if r.visit_id is not None:
+            recs_by_visit.setdefault(r.visit_id, []).append(r)
+
+    failures_by_test: dict[UUID, int] = {}
+    for f in raw_groups["failure_records"]:
+        if f.test_id is not None:
+            failures_by_test[f.test_id] = failures_by_test.get(f.test_id, 0) + 1
+
+    def _to_f(val: Decimal | float | None) -> float | None:
+        return float(val) if val is not None else None
+
+    all_items: list[tuple[datetime, SyncPreviewItemOut]] = []
+    for t in raw_groups["test_records"]:
+        visit = visits_by_id.get(t.visit_id)
+        if visit is None:
+            continue
+        valve = valves_by_id.get(visit.valve_id)
+        if valve is None:
+            continue
+        passport = passports_by_valve.get(valve.valve_id)
+        v_preds = preds_by_visit.get(str(visit.visit_id), [])
+        v_recs = recs_by_visit.get(visit.visit_id, [])
+        cond_pred = next(
+            (p for p in v_preds if p.prediction_type == "condition_assessment"),
+            None,
+        )
+        latest_rec = v_recs[0] if v_recs else None
+
+        test_dt = _ensure_utc(t.test_date) or _ensure_utc(visit.date_received) or _ensure_utc(visit.created_at)
+        sort_dt = test_dt or datetime.min.replace(tzinfo=timezone.utc)
+
+        # Count visit + test + linked predictions + recommendations + failures
+        bundle_record_count = 2 + len(v_preds) + len(v_recs) + failures_by_test.get(t.test_id, 0)
+
+        all_items.append(
+            (
+                sort_dt,
+                SyncPreviewItemOut(
+                    test_id=t.test_id,
+                    visit_id=visit.visit_id,
+                    valve_id=valve.valve_id,
+                    valve_tag=valve.valve_tag,
+                    secondary_reference=valve.secondary_reference,
+                    passport_number=passport.passport_number if passport else None,
+                    manufacturer=valve.manufacturer,
+                    visit_number=visit.visit_number,
+                    test_date=test_dt,
+                    required_set_pressure=_to_f(t.required_set_pressure),
+                    pop_1_pressure=_to_f(t.pop_1_pressure),
+                    pop_2_pressure=_to_f(t.pop_2_pressure),
+                    reseat_pressure=_to_f(t.reseat_pressure),
+                    test_result=t.test_result,
+                    predicted_condition=cond_pred.predicted_class if cond_pred else None,
+                    recommended_action=latest_rec.recommended_action if latest_rec else None,
+                    records_in_bundle=bundle_record_count,
+                ),
+            )
+        )
+
+    all_items.sort(key=lambda pair: (pair[0], pair[1].visit_number), reverse=True)
+    ordered = [item for _, item in all_items]
+    page_slice = ordered[offset : offset + limit]
+
+    return SyncPreviewResponse(
+        total_bundles=len(ordered),
+        total_records=total_records,
+        counts=counts,
+        limit=limit,
+        offset=offset,
+        items=page_slice,
     )
 
 

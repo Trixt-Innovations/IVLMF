@@ -49,6 +49,7 @@ from app.schemas import (
     SyncExportBundle,
     SyncImportRequest,
     SyncImportResponse,
+    SyncPreviewResponse,
     SyncStatusResponse,
     TwinStateSummary,
     ValveListItem,
@@ -76,6 +77,7 @@ from app.services.sync import (
     export_delta_bundle,
     get_sync_status,
     import_cloud_bundle,
+    preview_pending_delta,
 )
 
 DbDep = Annotated[Session, Depends(get_db)]
@@ -951,6 +953,15 @@ def update_recommendation_decision(
 @app.get("/api/sync/status", response_model=SyncStatusResponse, tags=["Tablet Cloud Sync"])
 def sync_status_endpoint(session: DbDep) -> SyncStatusResponse:
     return get_sync_status(session)
+
+
+@app.get("/api/sync/preview", response_model=SyncPreviewResponse, tags=["Tablet Cloud Sync"])
+def sync_preview_endpoint(
+    session: DbDep,
+    limit: int = Query(default=10, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> SyncPreviewResponse:
+    return preview_pending_delta(session, limit=limit, offset=offset)
 
 
 @app.get("/api/sync/export", response_model=SyncExportBundle, tags=["Tablet Cloud Sync"])
