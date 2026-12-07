@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   exportDeltaFromJetson,
+  fetchSyncPreview,
   fetchSyncStatus,
   getNetworkConfig,
   sendCloudImportToJetson,
@@ -24,10 +26,14 @@ import {
   type PendingJetsonAck,
   type PendingUploadBundle,
 } from '@/lib/tablet-db';
-import type { SyncStatusResponse } from '@/lib/types';
+import type { SyncPreviewResponse, SyncStatusResponse } from '@/lib/types';
+
+const PREVIEW_PAGE_SIZE = 5;
 
 export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean }) {
   const tableCaptionId = useId();
+  const previewCaptionId = useId();
+  const previewPanelId = useId();
 
   const [netCfg, setNetCfg] = useState(() => getNetworkConfig());
   const [jetsonSync, setJetsonSync] = useState<SyncStatusResponse | null>(null);
@@ -40,6 +46,11 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
 
   const [busyStep, setBusyStep] = useState<1 | 2 | 3 | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewPage, setPreviewPage] = useState(0);
+  const [previewData, setPreviewData] = useState<SyncPreviewResponse | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
 
   const loadLocalQueues = useCallback(async () => {
     try {
@@ -87,24 +98,78 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     void loadJetsonStatus();
   }, [loadJetsonStatus]);
 
+  const loadPreviewPage = useCallback(
+    async (pageIdx: number) => {
+      if (!jetsonReachable) {
+        setPreviewData(null);
+        return;
+      }
+      setLoadingPreview(true);
+      try {
+        const res = await fetchSyncPreview(PREVIEW_PAGE_SIZE, pageIdx * PREVIEW_PAGE_SIZE);
+        setPreviewData(res);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Failed to load pending changes');
+        setPreviewData(null);
+      } finally {
+        setLoadingPreview(false);
+      }
+    },
+    [jetsonReachable],
+  );
+
+  useEffect(() => {
+    if (!previewOpen) return;
+    if (!jetsonReachable) {
+      setPreviewOpen(false);
+      setPreviewData(null);
+      return;
+    }
+    void loadPreviewPage(previewPage);
+  }, [previewOpen, previewPage, jetsonReachable, loadPreviewPage]);
+
+  const handleTogglePreview = () => {
+    if (previewOpen) {
+      setPreviewOpen(false);
+    } else {
+      setPreviewPage(0);
+      setPreviewOpen(true);
+    }
+  };
+
   const readyUploads = uploads.filter((u) => u.status === 'READY_FOR_CLOUD');
-  const pendingJetsonTotal = jetsonSync
-    ? Object.values(jetsonSync.pending_changes_since_last_upload).reduce((s, n) => s + n, 0)
+  const readyPassportsCount = readyUploads.reduce((sum, u) => {
+    const count =
+      u.bundle.counts?.passports ??
+      u.bundle.counts?.valves ??
+      (Array.isArray(u.bundle.payload?.passports) ? u.bundle.payload.passports.length : 1);
+    return sum + count;
+  }, 0);
+  const pendingPassportsCount = jetsonSync
+    ? (jetsonSync.pending_changes_since_last_upload.passports ??
+      jetsonSync.pending_changes_since_last_upload.valves ??
+      0)
     : null;
 
-  // Step 1: Pull delta bundle from Jetson over workshop Wi-Fi into Tablet IndexedDB
+  // Step 1: Pull unsynced passport changes from Jetson over workshop Wi-Fi into Tablet IndexedDB
   const handlePullFromJetson = async () => {
     setBusyStep(1);
     try {
       const bundle = await exportDeltaFromJetson();
+      const passportCount =
+        bundle.counts?.passports ??
+        bundle.counts?.valves ??
+        (bundle.total_records > 0 ? 1 : 0);
       if (bundle.total_records === 0) {
         await loadJetsonStatus();
-        toast.info('No unsynced records on Jetson');
+        toast.info('No unsynced passports on Jetson');
         return;
       }
       await stageExportBundleForCloud(bundle);
       await loadJetsonStatus();
-      toast.success(`Staged ${bundle.total_records} record(s) on tablet`);
+      toast.success(
+        `Staged ${passportCount} ${passportCount === 1 ? 'passport' : 'passports'} on tablet`,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to pull from Jetson');
     } finally {
@@ -112,12 +177,12 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     }
   };
 
-  // Step 2: Upload staged bundles from Tablet IndexedDB to Cloud (or Simulator)
+  // Step 2: Upload staged passports from Tablet IndexedDB to Cloud (or Simulator)
   const handleSyncWithCloud = async () => {
     if (readyUploads.length === 0) return;
     setBusyStep(2);
     try {
-      let syncedCount = 0;
+      let syncedPassports = 0;
       for (const item of readyUploads) {
         const receipt = await syncBundleWithCloud(item.bundle);
         await markBundleUploadedAndQueueJetsonAck(
@@ -128,9 +193,12 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         if (receipt.cloud_delta) {
           await stageCloudImportForJetson(receipt.cloud_reference, receipt.cloud_delta);
         }
-        syncedCount += 1;
+        syncedPassports +=
+          item.bundle.counts?.passports ?? item.bundle.counts?.valves ?? 1;
       }
-      toast.success(`Uploaded ${syncedCount} bundle(s) to cloud`);
+      toast.success(
+        `Uploaded ${syncedPassports} ${syncedPassports === 1 ? 'passport' : 'passports'} to cloud`,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Cloud upload failed');
     } finally {
@@ -156,6 +224,10 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         await clearDeliveredCloudImport(imp.id);
       }
       await loadJetsonStatus();
+      if (previewOpen) {
+        setPreviewPage(0);
+        void loadPreviewPage(0);
+      }
       toast.success('Confirmed sync on Jetson');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to deliver to Jetson');
@@ -279,32 +351,54 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
             ) : (
               <>
                 <div className="text-3xl font-semibold">
-                  {pendingJetsonTotal !== null ? pendingJetsonTotal : '—'}
+                  {pendingPassportsCount !== null ? pendingPassportsCount : '—'}
                 </div>
                 <p className="text-xs text-zinc-500">
                   {!jetsonReachable
                     ? 'Connect to workshop Wi-Fi'
-                    : pendingJetsonTotal === 0
-                      ? 'All records synced'
-                      : 'Unsynced items on Jetson'}
+                    : pendingPassportsCount === 0
+                      ? 'All passports synced'
+                      : pendingPassportsCount === 1
+                        ? 'Unsynced passport on Jetson'
+                        : 'Unsynced passports on Jetson'}
                 </p>
               </>
             )}
           </div>
 
-          <Button
-            variant={pendingJetsonTotal && pendingJetsonTotal > 0 ? 'default' : 'outline'}
-            disabled={
-              !jetsonReachable ||
-              loadingJetsonStatus ||
-              pendingJetsonTotal === 0 ||
-              busyStep !== null
-            }
-            onClick={() => void handlePullFromJetson()}
-            className="w-full"
-          >
-            {busyStep === 1 ? 'Pulling...' : 'Pull Bundle'}
-          </Button>
+          <div className="space-y-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={previewOpen}
+              aria-controls={previewPanelId}
+              disabled={
+                !jetsonReachable ||
+                loadingJetsonStatus ||
+                pendingPassportsCount === 0 ||
+                busyStep !== null
+              }
+              onClick={handleTogglePreview}
+              className="w-full"
+            >
+              {previewOpen ? 'Hide Changes' : 'View Changes'}
+            </Button>
+
+            <Button
+              variant={pendingPassportsCount && pendingPassportsCount > 0 ? 'default' : 'outline'}
+              disabled={
+                !jetsonReachable ||
+                loadingJetsonStatus ||
+                pendingPassportsCount === 0 ||
+                busyStep !== null
+              }
+              onClick={() => void handlePullFromJetson()}
+              className="w-full"
+            >
+              {busyStep === 1 ? 'Pulling...' : 'Pull Changes'}
+            </Button>
+          </div>
         </div>
 
         {/* Step 2 */}
@@ -318,7 +412,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
               </div>
             ) : (
               <>
-                <div className="text-3xl font-semibold text-[#DC3545]">{readyUploads.length}</div>
+                <div className="text-3xl font-semibold text-[#DC3545]">{readyPassportsCount}</div>
                 <p className="text-xs text-zinc-500 truncate">
                   {netCfg.mockCloudMode ? 'Local Simulator active' : netCfg.cloudSyncUrl}
                 </p>
@@ -367,6 +461,194 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
           </Button>
         </div>
       </div>
+
+      {/* Paginated Pending Passports to Sync Table */}
+      {previewOpen && (
+        <div
+          id={previewPanelId}
+          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Passports to Sync
+              </h2>
+              {previewData && (
+                <span className="text-xs px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 tabular-nums">
+                  {previewData.total_bundles}{' '}
+                  {previewData.total_bundles === 1 ? 'passport' : 'passports'}
+                </span>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setPreviewOpen(false)}
+            >
+              Close
+            </Button>
+          </div>
+
+          {loadingPreview ? (
+            <div
+              role="status"
+              aria-label="Loading passports to sync"
+              aria-busy="true"
+              className="space-y-2.5 animate-pulse"
+            >
+              {[0, 1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-5 gap-4 py-3 px-3 rounded-lg bg-zinc-100/80 dark:bg-zinc-800/50"
+                >
+                  <div className="h-3.5 w-24 rounded bg-zinc-200 dark:bg-zinc-700" />
+                  <div className="h-3.5 w-12 rounded bg-zinc-200 dark:bg-zinc-700" />
+                  <div className="h-3.5 w-20 rounded bg-zinc-200 dark:bg-zinc-700" />
+                  <div className="h-3.5 w-28 rounded bg-zinc-200 dark:bg-zinc-700" />
+                  <div className="h-3.5 w-16 rounded bg-zinc-200 dark:bg-zinc-700" />
+                </div>
+              ))}
+            </div>
+          ) : previewData && previewData.items.length > 0 ? (
+            <>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby={previewCaptionId}
+                className="ivlmf-table-wrap"
+              >
+                <table className="text-left text-sm">
+                  <caption id={previewCaptionId} className="sr-only">
+                    Pending Passports to Sync
+                  </caption>
+                  <thead className="bg-zinc-50 dark:bg-zinc-900 text-xs text-zinc-500">
+                    <tr>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Passport / Valve
+                      </th>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Visit
+                      </th>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Test Date
+                      </th>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Set / 1st / 2nd / Reseat
+                      </th>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Result
+                      </th>
+                      <th scope="col" className="py-2.5 px-3 font-medium">
+                        Condition
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80 text-xs">
+                    {previewData.items.map((item) => {
+                      const codeParam = item.passport_number ?? item.valve_tag;
+                      const fmtP = (v: number | null) => (v !== null ? v.toFixed(1) : '—');
+                      return (
+                        <tr key={item.test_id}>
+                          <th scope="row" className="py-3 px-3 font-semibold text-zinc-900 dark:text-zinc-100">
+                            <Link
+                              to={`/passports?code=${encodeURIComponent(codeParam)}`}
+                              className="hover:text-[#DC3545] transition-colors"
+                            >
+                              {item.valve_tag}
+                            </Link>
+                            {item.secondary_reference && (
+                              <span className="block text-[11px] font-normal text-zinc-500">
+                                {item.secondary_reference}
+                              </span>
+                            )}
+                          </th>
+                          <td data-label="Visit" className="py-3 px-3 tabular-nums">
+                            #{item.visit_number}
+                          </td>
+                          <td data-label="Test Date" className="py-3 px-3 text-zinc-500 tabular-nums">
+                            {item.test_date ? item.test_date.slice(0, 10) : '—'}
+                          </td>
+                          <td data-label="Pressures" className="py-3 px-3 tabular-nums">
+                            {fmtP(item.required_set_pressure)} / {fmtP(item.pop_1_pressure)} /{' '}
+                            {fmtP(item.pop_2_pressure)} / {fmtP(item.reseat_pressure)}
+                          </td>
+                          <td data-label="Result" className="py-3 px-3">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                item.test_result === 'FAIL'
+                                  ? 'bg-red-50 text-[#DC3545] dark:bg-red-950/50'
+                                  : item.test_result === 'INDETERMINATE'
+                                    ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
+                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              }`}
+                            >
+                              {item.test_result ?? '—'}
+                            </span>
+                          </td>
+                          <td data-label="Condition" className="py-3 px-3">
+                            {item.predicted_condition
+                              ? item.predicted_condition.replaceAll('_', ' ')
+                              : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {(() => {
+                const totalPages = Math.max(
+                  1,
+                  Math.ceil(previewData.total_bundles / PREVIEW_PAGE_SIZE),
+                );
+                const startIdx = previewPage * PREVIEW_PAGE_SIZE + 1;
+                const endIdx = Math.min(
+                  previewData.total_bundles,
+                  previewPage * PREVIEW_PAGE_SIZE + previewData.items.length,
+                );
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-100 dark:border-zinc-800/80">
+                    <span className="text-xs text-zinc-500 tabular-nums">
+                      Showing {startIdx}–{endIdx} of {previewData.total_bundles}
+                    </span>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={previewPage === 0 || loadingPreview}
+                        onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
+                      >
+                        Previous
+                      </Button>
+                      <span className="text-xs font-medium text-zinc-500 px-1.5 tabular-nums">
+                        Page {previewPage + 1} of {totalPages}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={previewPage + 1 >= totalPages || loadingPreview}
+                        onClick={() => setPreviewPage((p) => p + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <p className="text-xs text-zinc-500 py-4 text-center">
+              No unsynced bundles waiting on Jetson.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Collapsible Dropdown Table: Sync History */}
       <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm overflow-hidden">
