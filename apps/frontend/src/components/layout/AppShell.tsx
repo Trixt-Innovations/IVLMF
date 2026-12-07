@@ -62,7 +62,7 @@ export default function AppShell({
   const navItems = [
     { name: 'Dashboard', mobileName: 'Dashboard', href: '/dashboard', icon: Home },
     { name: 'Passports', mobileName: 'Passports', href: '/passports', icon: QrCode },
-    { name: 'Bench Tests', mobileName: 'Bench Tests', href: '/bench-tests', icon: ClipboardCheck },
+    { name: 'Test Preview', mobileName: 'Preview', href: '/bench-tests', icon: ClipboardCheck },
     { name: 'Cloud Sync', mobileName: 'Sync', href: '/sync', icon: RefreshCw },
   ];
 
