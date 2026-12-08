@@ -90,6 +90,10 @@ $IncludePaths = @(
   "apps/backend/requirements.txt",
   "artifacts/jetson_pytorch",
   "artifacts/sklearn",
+  "scripts/__init__.py",
+  "scripts/clean_ivlmf_dataset.py",
+  "scripts/train_ivlmf_sklearn.py",
+  "scripts/train_and_export_nano_pytorch.py",
   "scripts/setup_jetson_edge.sh"
 )
 

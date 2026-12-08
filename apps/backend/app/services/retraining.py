@@ -45,8 +45,6 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from train_ivlmf_sklearn import train_sklearn_from_dataframe  # noqa: E402
-
 DATA_DIR = REPO_ROOT / "data"
 DATA_VERSIONS_DIR = DATA_DIR / "versions"
 ARTIFACTS_VERSIONS_DIR = REPO_ROOT / "artifacts" / "versions"
@@ -567,6 +565,10 @@ def ingest_synced_tests_and_retrain(
     new_version_dir = ARTIFACTS_VERSIONS_DIR / new_model_ver
     new_sklearn_dir = new_version_dir / "sklearn"
     new_jetson_dir = new_version_dir / "jetson_pytorch"
+
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    from train_ivlmf_sklearn import train_sklearn_from_dataframe
 
     sklearn_metrics = train_sklearn_from_dataframe(combined_df, artifact_dir=new_sklearn_dir)
     onnx_metrics = _train_or_refresh_nano_onnx(combined_df, target_dir=new_jetson_dir)
