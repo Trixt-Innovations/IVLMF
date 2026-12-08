@@ -17,6 +17,7 @@ import type {
 } from '@/lib/types';
 
 export interface NetworkEndpointsConfig {
+  useCustomJetsonUrl: boolean;
   jetsonBaseUrl: string;
   cloudSyncUrl: string;
   mockCloudMode: boolean;
@@ -24,53 +25,114 @@ export interface NetworkEndpointsConfig {
 }
 
 const STORAGE_KEY = 'ivlmf_network_endpoints_v1';
+const DEFAULT_CLOUD_SYNC_URL =
+  import.meta.env.VITE_CLOUD_SYNC_URL || 'https://cloud.ivlmf.example/api/sync';
 
-function resolveDefaultJetsonUrl(): string {
+function isLocalDevHost(): boolean {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+export function resolveDefaultJetsonUrl(): string {
   if (import.meta.env.VITE_JETSON_API_URL) {
-    return import.meta.env.VITE_JETSON_API_URL;
+    return import.meta.env.VITE_JETSON_API_URL.replace(/\/+$/, '');
   }
-  if (
-    typeof window !== 'undefined' &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1'
-  ) {
-    return window.location.origin;
+  if (typeof window !== 'undefined' && !isLocalDevHost()) {
+    return window.location.origin.replace(/\/+$/, '');
   }
   return 'http://localhost:8000';
 }
 
-const DEFAULT_CONFIG: NetworkEndpointsConfig = {
-  jetsonBaseUrl: resolveDefaultJetsonUrl(),
-  cloudSyncUrl: import.meta.env.VITE_CLOUD_SYNC_URL || 'https://cloud.trixt-ivlmf.example/api/sync',
-  mockCloudMode: true,
-  tabletDeviceName: 'IVLMF-Workshop-Tablet-01',
-};
+function getDefaultConfig(): NetworkEndpointsConfig {
+  return {
+    useCustomJetsonUrl: false,
+    jetsonBaseUrl: resolveDefaultJetsonUrl(),
+    cloudSyncUrl: DEFAULT_CLOUD_SYNC_URL,
+    mockCloudMode: true,
+    tabletDeviceName: 'IVLMF-Workshop-Tablet-01',
+  };
+}
+
+function sanitizeCloudUrl(raw?: string): string {
+  const cleaned = (raw || DEFAULT_CLOUD_SYNC_URL).trim().replace(/\/+$/, '');
+  if (/trixt-ivlmf/i.test(cleaned)) {
+    return DEFAULT_CLOUD_SYNC_URL;
+  }
+  return cleaned || DEFAULT_CLOUD_SYNC_URL;
+}
 
 const configListeners = new Set<() => void>();
 
 export function getNetworkConfig(): NetworkEndpointsConfig {
+  const defaults = getDefaultConfig();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_CONFIG;
+    if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<NetworkEndpointsConfig>;
-    return {
-      jetsonBaseUrl: (parsed.jetsonBaseUrl || DEFAULT_CONFIG.jetsonBaseUrl).replace(/\/+$/, ''),
-      cloudSyncUrl: (parsed.cloudSyncUrl || DEFAULT_CONFIG.cloudSyncUrl).replace(/\/+$/, ''),
-      mockCloudMode: parsed.mockCloudMode ?? DEFAULT_CONFIG.mockCloudMode,
-      tabletDeviceName: parsed.tabletDeviceName || DEFAULT_CONFIG.tabletDeviceName,
+
+    const cloudSyncUrl = sanitizeCloudUrl(parsed.cloudSyncUrl);
+    const savedJetsonUrl = (parsed.jetsonBaseUrl || '').trim().replace(/\/+$/, '');
+
+    // Determine whether to use a custom Jetson URL or auto same-origin.
+    // On a non-localhost host (e.g. https://10.42.0.1 on the Jetson hotspot),
+    // legacy configs without `useCustomJetsonUrl` and mixed-content http:// or localhost URLs
+    // automatically heal back to same-origin so Caddy's /api/* proxy works reliably.
+    let useCustomJetsonUrl = parsed.useCustomJetsonUrl ?? false;
+    if (typeof window !== 'undefined' && !isLocalDevHost()) {
+      const isHttpsPage = window.location.protocol === 'https:';
+      const isUnsafeMixedOrLocal =
+        !savedJetsonUrl ||
+        /^http:\/\/(localhost|127\.0\.0\.1)/i.test(savedJetsonUrl) ||
+        (isHttpsPage && /^http:\/\//i.test(savedJetsonUrl));
+      if (isUnsafeMixedOrLocal) {
+        useCustomJetsonUrl = false;
+      }
+    } else if (parsed.useCustomJetsonUrl === undefined && savedJetsonUrl && savedJetsonUrl !== defaults.jetsonBaseUrl) {
+      useCustomJetsonUrl = true;
+    }
+
+    const effectiveJetsonUrl =
+      useCustomJetsonUrl && savedJetsonUrl ? savedJetsonUrl : defaults.jetsonBaseUrl;
+
+    const normalized: NetworkEndpointsConfig = {
+      useCustomJetsonUrl,
+      jetsonBaseUrl: effectiveJetsonUrl,
+      cloudSyncUrl,
+      mockCloudMode: parsed.mockCloudMode ?? defaults.mockCloudMode,
+      tabletDeviceName: (parsed.tabletDeviceName || defaults.tabletDeviceName).trim(),
     };
+
+    // Persist automatic migrations (e.g. legacy trixt URL or healed mixed-content URL)
+    if (
+      parsed.cloudSyncUrl !== normalized.cloudSyncUrl ||
+      parsed.useCustomJetsonUrl !== normalized.useCustomJetsonUrl ||
+      parsed.jetsonBaseUrl !== normalized.jetsonBaseUrl
+    ) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+      } catch {
+        // ignore storage quota/privacy errors
+      }
+    }
+
+    return normalized;
   } catch {
-    return DEFAULT_CONFIG;
+    return defaults;
   }
 }
 
 export function saveNetworkConfig(next: Partial<NetworkEndpointsConfig>): NetworkEndpointsConfig {
+  const current = getNetworkConfig();
+  const useCustomJetsonUrl = next.useCustomJetsonUrl ?? current.useCustomJetsonUrl;
+  const rawJetsonUrl = (next.jetsonBaseUrl ?? current.jetsonBaseUrl).trim().replace(/\/+$/, '');
   const merged: NetworkEndpointsConfig = {
-    ...getNetworkConfig(),
-    ...next,
+    useCustomJetsonUrl,
+    jetsonBaseUrl: useCustomJetsonUrl && rawJetsonUrl ? rawJetsonUrl : resolveDefaultJetsonUrl(),
+    cloudSyncUrl: sanitizeCloudUrl(next.cloudSyncUrl ?? current.cloudSyncUrl),
+    mockCloudMode: next.mockCloudMode ?? current.mockCloudMode,
+    tabletDeviceName: (next.tabletDeviceName ?? current.tabletDeviceName).trim() || 'IVLMF-Workshop-Tablet-01',
   };
-  merged.jetsonBaseUrl = merged.jetsonBaseUrl.trim().replace(/\/+$/, '');
-  merged.cloudSyncUrl = merged.cloudSyncUrl.trim().replace(/\/+$/, '');
   localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
   for (const fn of configListeners) fn();
   return merged;
@@ -88,19 +150,31 @@ async function jetsonFetch<T>(
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<T> {
   const { jetsonBaseUrl } = getNetworkConfig();
+  const timeoutMs = init?.timeoutMs ?? 6000;
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), init?.timeoutMs ?? 6000);
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  const url = `${jetsonBaseUrl}${path}`;
+
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (init?.headers) {
+    Object.assign(headers, init.headers);
+  }
 
   try {
-    const response = await fetch(`${jetsonBaseUrl}${path}`, {
+    const response = await fetch(url, {
       ...init,
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(init?.headers ?? {}),
-      },
+      headers,
     });
     if (!response.ok) {
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        throw new Error(
+          `Jetson web proxy returned HTTP ${response.status} — the backend service on port 8000 is not responding.`,
+        );
+      }
       let detail = `HTTP ${response.status}`;
       try {
         const errBody = (await response.json()) as { detail?: string };
@@ -111,13 +185,31 @@ async function jetsonFetch<T>(
       throw new Error(detail);
     }
     return (await response.json()) as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(
+        `Timed out reaching ${jetsonBaseUrl} after ${(timeoutMs / 1000).toFixed(1)}s.`,
+      );
+    }
+    if (err instanceof TypeError) {
+      const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+      if (isHttpsPage && /^http:\/\//i.test(jetsonBaseUrl)) {
+        throw new Error(
+          `Blocked by HTTPS Mixed Content: cannot connect from HTTPS to ${jetsonBaseUrl}.`,
+        );
+      }
+      throw new Error(
+        `Cannot reach ${jetsonBaseUrl} — check IVLMF-Workshop Wi-Fi and HTTPS certificate trust.`,
+      );
+    }
+    throw err;
   } finally {
     window.clearTimeout(timeout);
   }
 }
 
 export async function fetchJetsonHealth(): Promise<HealthResponse> {
-  return jetsonFetch<HealthResponse>('/api/health', { timeoutMs: 3500 });
+  return jetsonFetch<HealthResponse>('/api/health', { timeoutMs: 5500 });
 }
 
 export async function fetchValves(
