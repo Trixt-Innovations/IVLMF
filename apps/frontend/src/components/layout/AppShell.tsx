@@ -21,6 +21,7 @@ export default function AppShell({
 
   const [jetsonReachable, setJetsonReachable] = useState(false);
   const [jetsonHealth, setJetsonHealth] = useState<HealthResponse | null>(null);
+  const [lastHealthError, setLastHealthError] = useState<string | null>(null);
   const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
 
   const checkJetson = useCallback(async () => {
@@ -28,10 +29,14 @@ export default function AppShell({
       const res = await fetchJetsonHealth();
       setJetsonReachable(true);
       setJetsonHealth(res);
+      setLastHealthError(null);
       onHealthUpdate?.({ reachable: true, health: res });
-    } catch {
+    } catch (err) {
       setJetsonReachable(false);
       setJetsonHealth(null);
+      setLastHealthError(
+        err instanceof Error ? err.message : 'Unable to reach Jetson backend.',
+      );
       onHealthUpdate?.({ reachable: false, health: null });
     }
   }, [onHealthUpdate]);
@@ -46,16 +51,26 @@ export default function AppShell({
       void checkJetson();
     });
 
-    const onOnline = () => setBrowserOnline(true);
+    const onOnline = () => {
+      setBrowserOnline(true);
+      void checkJetson();
+    };
     const onOffline = () => setBrowserOnline(false);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkJetson();
+      }
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       unsubNetCfg();
       window.clearInterval(pollId);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [checkJetson]);
 
@@ -228,6 +243,10 @@ export default function AppShell({
         open={isNetworkDialogOpen}
         onClose={() => setIsNetworkDialogOpen(false)}
         onSaved={() => void checkJetson()}
+        jetsonReachable={jetsonReachable}
+        jetsonHealth={jetsonHealth}
+        lastError={lastHealthError}
+        browserOnline={browserOnline}
       />
     </div>
   );
