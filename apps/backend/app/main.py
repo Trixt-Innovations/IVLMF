@@ -30,6 +30,10 @@ from app.schemas import (
     BackfillPredictionResponse,
     BenchTestPayload,
     BenchTestRecordOut,
+    CloudPullRequest,
+    CloudPullResponse,
+    CloudSyncPushRequest,
+    CloudSyncPushResponse,
     HealthResponse,
     HistoricalBackfillRequest,
     InferenceResultOut,
@@ -74,6 +78,8 @@ from app.services.inference import (
 from app.services.physics import evaluate_physics_plausibility
 from app.services.sync import (
     acknowledge_sync_batch,
+    cloud_pull_state,
+    cloud_push_bundle,
     export_delta_bundle,
     get_sync_status,
     import_cloud_bundle,
@@ -986,3 +992,35 @@ def sync_ack_endpoint(req: SyncAckRequest, session: DbDep) -> SyncAckResponse:
 @app.post("/api/sync/import", response_model=SyncImportResponse, tags=["Tablet Cloud Sync"])
 def sync_import_endpoint(req: SyncImportRequest, session: DbDep) -> SyncImportResponse:
     return import_cloud_bundle(session, req)
+
+
+# --- Cloud Authority Endpoints (Git-Style Pull-Before-Push & ID Conflict Resolution) ---
+
+
+@app.post("/api/sync/pull", response_model=CloudPullResponse, tags=["Cloud Sync Authority"])
+def cloud_sync_pull_post(req: CloudPullRequest, session: DbDep) -> CloudPullResponse:
+    """Pull cloud head, detect IVLMF-XXXXXX tag conflicts across offline workbenches, and fetch peer delta."""
+    return cloud_pull_state(session, req)
+
+
+@app.get("/api/sync/pull", response_model=CloudPullResponse, tags=["Cloud Sync Authority"])
+def cloud_sync_pull_get(
+    session: DbDep,
+    since: datetime | None = Query(default=None),
+    tablet_device_name: str | None = Query(default=None),
+) -> CloudPullResponse:
+    """Read cloud head sequence and peer delta without candidate valves."""
+    return cloud_pull_state(
+        session,
+        CloudPullRequest(since=since, tablet_device_name=tablet_device_name),
+    )
+
+
+@app.post("/api/sync", response_model=CloudSyncPushResponse, tags=["Cloud Sync Authority"])
+@app.post("/api/sync/push", response_model=CloudSyncPushResponse, tags=["Cloud Sync Authority"])
+def cloud_sync_push_endpoint(
+    req: CloudSyncPushRequest,
+    session: DbDep,
+) -> CloudSyncPushResponse:
+    """Atomically merge a workbench bundle into Cloud, rearranging colliding IVLMF-XXXXXX IDs if needed."""
+    return cloud_push_bundle(session, req)

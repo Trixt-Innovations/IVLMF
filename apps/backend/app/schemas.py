@@ -438,6 +438,58 @@ class SyncExportBundle(BaseModel):
     payload: dict[str, list[dict[str, Any]]]
 
 
+class ValveIdRemapping(BaseModel):
+    valve_id: UUID
+    old_valve_tag: str
+    new_valve_tag: str
+    old_passport_number: str | None = None
+    new_passport_number: str
+    new_qr_code_value: str
+    reason: str
+
+
+class CloudPullCandidateValve(BaseModel):
+    valve_id: UUID
+    valve_tag: str
+    passport_number: str | None = None
+    serial_number: str | None = None
+
+
+class CloudPullRequest(BaseModel):
+    tablet_device_name: str | None = Field(default="IVLMF-Workshop-Tablet")
+    source_device_name: str | None = None
+    since: datetime | None = None
+    candidate_valves: list[CloudPullCandidateValve] = Field(default_factory=list)
+
+
+class CloudPullResponse(BaseModel):
+    cloud_head_timestamp: datetime
+    highest_ivlmf_sequence: int
+    next_available_tag: str
+    conflicts: list[ValveIdRemapping] = Field(default_factory=list)
+    cloud_delta: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    delta_record_count: int = 0
+
+
+class CloudSyncPushRequest(BaseModel):
+    bundle: SyncExportBundle
+    tablet_device_name: str | None = Field(default="IVLMF-Workshop-Tablet")
+    pulled_cloud_head: datetime | None = None
+    client_remappings: list[ValveIdRemapping] = Field(default_factory=list)
+
+
+class CloudSyncPushResponse(BaseModel):
+    cloud_reference: str
+    cloud_head_timestamp: datetime
+    records_processed: int
+    records_succeeded: int
+    records_failed: int
+    remappings: list[ValveIdRemapping] = Field(default_factory=list)
+    cloud_delta: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    highest_ivlmf_sequence: int
+    next_available_tag: str
+
+
 class SyncAckRequest(BaseModel):
     sync_id: UUID
     sync_status: Literal["COMPLETED", "PARTIAL", "FAILED"] = "COMPLETED"
@@ -450,6 +502,7 @@ class SyncAckRequest(BaseModel):
     records_succeeded: int | None = None
     records_failed: int = 0
     error_details: dict[str, Any] | None = None
+    id_remappings: list[ValveIdRemapping] = Field(default_factory=list)
 
 
 class SyncAckResponse(BaseModel):
@@ -462,6 +515,7 @@ class SyncAckResponse(BaseModel):
     new_model_version: str | None = None
     previous_model_version: str | None = None
     retrained_models_count: int = 0
+    applied_remappings: list[ValveIdRemapping] = Field(default_factory=list)
 
 
 class SyncImportRequest(BaseModel):
@@ -479,3 +533,4 @@ class SyncImportResponse(BaseModel):
     records_succeeded: int
     records_failed: int
     imported_counts: dict[str, int]
+    local_remappings: list[ValveIdRemapping] = Field(default_factory=list)
