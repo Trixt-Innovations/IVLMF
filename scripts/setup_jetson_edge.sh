@@ -256,6 +256,9 @@ ${CADDY_HTTPS_SITES} {
 
     handle {
         root * ${WEB_ROOT}
+        header /sw.js Cache-Control "no-cache, no-store, must-revalidate"
+        header /registerSW.js Cache-Control "no-cache, no-store, must-revalidate"
+        header /index.html Cache-Control "no-cache"
         try_files {path} /index.html
         file_server
     }
@@ -268,6 +271,9 @@ http://:8080 {
 
     handle {
         root * ${WEB_ROOT}
+        header /sw.js Cache-Control "no-cache, no-store, must-revalidate"
+        header /registerSW.js Cache-Control "no-cache, no-store, must-revalidate"
+        header /index.html Cache-Control "no-cache"
         try_files {path} /index.html
         file_server
     }

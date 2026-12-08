@@ -2,6 +2,8 @@ import { cachePassportDetail } from '@/lib/tablet-db';
 import type {
   BackfillPredictionResponse,
   BenchTestPayload,
+  CloudPullCandidateValve,
+  CloudPullResponse,
   HealthResponse,
   InferenceResultOut,
   PassportCreatePayload,
@@ -10,8 +12,10 @@ import type {
   SyncAckResponse,
   SyncExportBundle,
   SyncImportRequest,
+  SyncImportResponse,
   SyncPreviewResponse,
   SyncStatusResponse,
+  ValveIdRemapping,
   ValveListItem,
   VisitPredictionResponse,
 } from '@/lib/types';
@@ -20,7 +24,6 @@ export interface NetworkEndpointsConfig {
   useCustomJetsonUrl: boolean;
   jetsonBaseUrl: string;
   cloudSyncUrl: string;
-  mockCloudMode: boolean;
   tabletDeviceName: string;
 }
 
@@ -28,20 +31,16 @@ const STORAGE_KEY = 'ivlmf_network_endpoints_v1';
 const DEFAULT_CLOUD_SYNC_URL =
   import.meta.env.VITE_CLOUD_SYNC_URL || 'https://cloud.ivlmf.example/api/sync';
 
-function isLocalDevHost(): boolean {
-  if (typeof window === 'undefined') return true;
-  const host = window.location.hostname;
-  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim());
 }
 
 export function resolveDefaultJetsonUrl(): string {
-  if (import.meta.env.VITE_JETSON_API_URL) {
-    return import.meta.env.VITE_JETSON_API_URL.replace(/\/+$/, '');
+  const envUrl = (import.meta.env.VITE_JETSON_API_URL || '').trim().replace(/\/+$/, '');
+  if (envUrl && !isLocalhostUrl(envUrl)) {
+    return envUrl;
   }
-  if (typeof window !== 'undefined' && !isLocalDevHost()) {
-    return window.location.origin.replace(/\/+$/, '');
-  }
-  return 'http://localhost:8000';
+  return '';
 }
 
 function getDefaultConfig(): NetworkEndpointsConfig {
@@ -49,7 +48,6 @@ function getDefaultConfig(): NetworkEndpointsConfig {
     useCustomJetsonUrl: false,
     jetsonBaseUrl: resolveDefaultJetsonUrl(),
     cloudSyncUrl: DEFAULT_CLOUD_SYNC_URL,
-    mockCloudMode: true,
     tabletDeviceName: 'IVLMF-Workshop-Tablet-01',
   };
 }
@@ -74,22 +72,16 @@ export function getNetworkConfig(): NetworkEndpointsConfig {
     const cloudSyncUrl = sanitizeCloudUrl(parsed.cloudSyncUrl);
     const savedJetsonUrl = (parsed.jetsonBaseUrl || '').trim().replace(/\/+$/, '');
 
-    // Determine whether to use a custom Jetson URL or auto same-origin.
-    // On a non-localhost host (e.g. https://10.42.0.1 on the Jetson hotspot),
-    // legacy configs without `useCustomJetsonUrl` and mixed-content http:// or localhost URLs
-    // automatically heal back to same-origin so Caddy's /api/* proxy works reliably.
-    let useCustomJetsonUrl = parsed.useCustomJetsonUrl ?? false;
-    if (typeof window !== 'undefined' && !isLocalDevHost()) {
-      const isHttpsPage = window.location.protocol === 'https:';
-      const isUnsafeMixedOrLocal =
-        !savedJetsonUrl ||
-        /^http:\/\/(localhost|127\.0\.0\.1)/i.test(savedJetsonUrl) ||
-        (isHttpsPage && /^http:\/\//i.test(savedJetsonUrl));
-      if (isUnsafeMixedOrLocal) {
-        useCustomJetsonUrl = false;
-      }
-    } else if (parsed.useCustomJetsonUrl === undefined && savedJetsonUrl && savedJetsonUrl !== defaults.jetsonBaseUrl) {
-      useCustomJetsonUrl = true;
+    // Always purge legacy localhost / mixed-content overrides so the PWA stays
+    // cleanly same-origin (Caddy on Jetson / Vite proxy in dev) unless explicitly pointed at a remote Jetson IP.
+    let useCustomJetsonUrl = Boolean(parsed.useCustomJetsonUrl && savedJetsonUrl);
+    const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    if (
+      !savedJetsonUrl ||
+      isLocalhostUrl(savedJetsonUrl) ||
+      (isHttpsPage && /^http:\/\//i.test(savedJetsonUrl))
+    ) {
+      useCustomJetsonUrl = false;
     }
 
     const effectiveJetsonUrl =
@@ -99,12 +91,11 @@ export function getNetworkConfig(): NetworkEndpointsConfig {
       useCustomJetsonUrl,
       jetsonBaseUrl: effectiveJetsonUrl,
       cloudSyncUrl,
-      mockCloudMode: parsed.mockCloudMode ?? defaults.mockCloudMode,
       tabletDeviceName: (parsed.tabletDeviceName || defaults.tabletDeviceName).trim(),
     };
 
-    // Persist automatic migrations (e.g. legacy trixt URL or healed mixed-content URL)
     if (
+      'mockCloudMode' in parsed ||
       parsed.cloudSyncUrl !== normalized.cloudSyncUrl ||
       parsed.useCustomJetsonUrl !== normalized.useCustomJetsonUrl ||
       parsed.jetsonBaseUrl !== normalized.jetsonBaseUrl
@@ -124,13 +115,16 @@ export function getNetworkConfig(): NetworkEndpointsConfig {
 
 export function saveNetworkConfig(next: Partial<NetworkEndpointsConfig>): NetworkEndpointsConfig {
   const current = getNetworkConfig();
-  const useCustomJetsonUrl = next.useCustomJetsonUrl ?? current.useCustomJetsonUrl;
   const rawJetsonUrl = (next.jetsonBaseUrl ?? current.jetsonBaseUrl).trim().replace(/\/+$/, '');
+  const sanitizedJetsonUrl = rawJetsonUrl && !isLocalhostUrl(rawJetsonUrl) ? rawJetsonUrl : '';
+  const useCustomJetsonUrl =
+    next.useCustomJetsonUrl !== undefined
+      ? Boolean(next.useCustomJetsonUrl && sanitizedJetsonUrl)
+      : Boolean(sanitizedJetsonUrl);
   const merged: NetworkEndpointsConfig = {
     useCustomJetsonUrl,
-    jetsonBaseUrl: useCustomJetsonUrl && rawJetsonUrl ? rawJetsonUrl : resolveDefaultJetsonUrl(),
+    jetsonBaseUrl: useCustomJetsonUrl ? sanitizedJetsonUrl : resolveDefaultJetsonUrl(),
     cloudSyncUrl: sanitizeCloudUrl(next.cloudSyncUrl ?? current.cloudSyncUrl),
-    mockCloudMode: next.mockCloudMode ?? current.mockCloudMode,
     tabletDeviceName: (next.tabletDeviceName ?? current.tabletDeviceName).trim() || 'IVLMF-Workshop-Tablet-01',
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
@@ -154,6 +148,7 @@ async function jetsonFetch<T>(
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   const url = `${jetsonBaseUrl}${path}`;
+  const targetLabel = jetsonBaseUrl || 'Jetson host';
 
   const headers: Record<string, string> = {};
   if (init?.body !== undefined) {
@@ -171,9 +166,7 @@ async function jetsonFetch<T>(
     });
     if (!response.ok) {
       if (response.status === 502 || response.status === 503 || response.status === 504) {
-        throw new Error(
-          `Jetson web proxy returned HTTP ${response.status} — the backend service on port 8000 is not responding.`,
-        );
+        throw new Error(`Jetson backend unavailable (HTTP ${response.status}).`);
       }
       let detail = `HTTP ${response.status}`;
       try {
@@ -188,19 +181,15 @@ async function jetsonFetch<T>(
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error(
-        `Timed out reaching ${jetsonBaseUrl} after ${(timeoutMs / 1000).toFixed(1)}s.`,
+        `Timed out reaching ${targetLabel} (${(timeoutMs / 1000).toFixed(1)}s).`,
       );
     }
     if (err instanceof TypeError) {
       const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
       if (isHttpsPage && /^http:\/\//i.test(jetsonBaseUrl)) {
-        throw new Error(
-          `Blocked by HTTPS Mixed Content: cannot connect from HTTPS to ${jetsonBaseUrl}.`,
-        );
+        throw new Error(`HTTPS page cannot connect to HTTP host (${jetsonBaseUrl}).`);
       }
-      throw new Error(
-        `Cannot reach ${jetsonBaseUrl} — check IVLMF-Workshop Wi-Fi and HTTPS certificate trust.`,
-      );
+      throw new Error(`Cannot reach ${targetLabel} — check IVLMF-Workshop Wi-Fi.`);
     }
     throw err;
   } finally {
@@ -261,8 +250,10 @@ export async function sendSyncAckToJetson(payload: SyncAckRequest): Promise<Sync
   });
 }
 
-export async function sendCloudImportToJetson(payload: SyncImportRequest): Promise<void> {
-  await jetsonFetch('/api/sync/import', {
+export async function sendCloudImportToJetson(
+  payload: SyncImportRequest,
+): Promise<SyncImportResponse> {
+  return jetsonFetch<SyncImportResponse>('/api/sync/import', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -336,28 +327,208 @@ export async function updateRecommendationDecisionOnJetson(
   });
 }
 
-export interface CloudSyncReceipt {
-  cloud_reference: string;
-  cloud_delta?: Record<string, Array<Record<string, unknown>>>;
+const CLOUD_PULL_HEAD_KEY = 'ivlmf_cloud_pull_head_v1';
+
+function getLastCloudPullHead(cloudSyncUrl: string): string | null {
+  try {
+    const raw = localStorage.getItem(CLOUD_PULL_HEAD_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed[cloudSyncUrl] || null;
+  } catch {
+    return null;
+  }
 }
 
-export async function syncBundleWithCloud(
-  bundle: SyncExportBundle,
-): Promise<CloudSyncReceipt> {
-  const { cloudSyncUrl, mockCloudMode, tabletDeviceName } = getNetworkConfig();
-
-  if (mockCloudMode) {
-    // Simulated cloud receipt for offline / pre-cloud testing
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-    const shortId = bundle.sync_id.slice(0, 8);
-    const stamp = new Date().toISOString().slice(0, 10).replaceAll('-', '');
-    return {
-      cloud_reference: `sim-cloud-${stamp}-${shortId}`,
-    };
+function saveLastCloudPullHead(cloudSyncUrl: string, timestamp: string): void {
+  try {
+    const raw = localStorage.getItem(CLOUD_PULL_HEAD_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    parsed[cloudSyncUrl] = timestamp;
+    localStorage.setItem(CLOUD_PULL_HEAD_KEY, JSON.stringify(parsed));
+  } catch {
+    // ignore storage errors
   }
+}
+
+function mergeDeltaPayloads(
+  first?: Record<string, Array<Record<string, unknown>>>,
+  second?: Record<string, Array<Record<string, unknown>>>,
+): Record<string, Array<Record<string, unknown>>> | undefined {
+  if (!first && !second) return undefined;
+  const idFieldByKey: Record<string, string> = {
+    valves: 'valve_id',
+    passports: 'passport_id',
+    visits: 'visit_id',
+    test_records: 'test_id',
+  };
+  const merged: Record<string, Array<Record<string, unknown>>> = {};
+  const keys = new Set([...Object.keys(first || {}), ...Object.keys(second || {})]);
+  let total = 0;
+
+  for (const key of keys) {
+    const idField = idFieldByKey[key];
+    const combined = [...(first?.[key] || []), ...(second?.[key] || [])];
+    if (!idField) {
+      merged[key] = combined;
+      total += combined.length;
+      continue;
+    }
+    const dedup = new Map<string, Record<string, unknown>>();
+    for (const row of combined) {
+      const id = String(row[idField] ?? '');
+      if (id) {
+        dedup.set(id, row);
+      }
+    }
+    const rows = Array.from(dedup.values());
+    merged[key] = rows;
+    total += rows.length;
+  }
+
+  return total > 0 ? merged : undefined;
+}
+
+export function rebaseBundleWithRemappings(
+  bundle: SyncExportBundle,
+  remappings: ValveIdRemapping[],
+): SyncExportBundle {
+  if (remappings.length === 0) return bundle;
+  const byValveId = new Map(remappings.map((r) => [r.valve_id, r]));
+
+  const nextValves = (bundle.payload.valves || []).map((v) => {
+    const remap = byValveId.get(String(v.valve_id ?? ''));
+    if (!remap) return v;
+    return {
+      ...v,
+      valve_tag: remap.new_valve_tag,
+    };
+  });
+
+  const nextPassports = (bundle.payload.passports || []).map((p) => {
+    const remap = byValveId.get(String(p.valve_id ?? ''));
+    if (!remap) return p;
+    return {
+      ...p,
+      passport_number: remap.new_passport_number,
+      qr_code_value: remap.new_qr_code_value,
+    };
+  });
+
+  return {
+    ...bundle,
+    payload: {
+      ...bundle.payload,
+      valves: nextValves,
+      passports: nextPassports,
+    },
+  };
+}
+
+function extractCandidateValves(bundle: SyncExportBundle): CloudPullCandidateValve[] {
+  const passportsByValve = new Map<string, string>();
+  for (const p of bundle.payload.passports || []) {
+    const vId = String(p.valve_id ?? '');
+    const ppNum = typeof p.passport_number === 'string' ? p.passport_number : '';
+    if (vId && ppNum) passportsByValve.set(vId, ppNum);
+  }
+
+  const candidates: CloudPullCandidateValve[] = [];
+  for (const v of bundle.payload.valves || []) {
+    const valve_id = String(v.valve_id ?? '').trim();
+    const valve_tag = String(v.valve_tag ?? '').trim();
+    if (!valve_id || !valve_tag) continue;
+    candidates.push({
+      valve_id,
+      valve_tag,
+      passport_number: passportsByValve.get(valve_id) ?? null,
+      serial_number: typeof v.serial_number === 'string' ? v.serial_number : null,
+    });
+  }
+  return candidates;
+}
+
+export async function pullCloudState(
+  candidateValves: CloudPullCandidateValve[] = [],
+  sourceDeviceName?: string,
+): Promise<CloudPullResponse> {
+  const { cloudSyncUrl, tabletDeviceName } = getNetworkConfig();
+  const pullUrl = `${cloudSyncUrl}/pull`;
+  const since = getLastCloudPullHead(cloudSyncUrl);
 
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(pullUrl, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tablet_device_name: tabletDeviceName,
+        source_device_name: sourceDeviceName ?? null,
+        since,
+        candidate_valves: candidateValves,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`Cloud pull HTTP ${response.status}`);
+    }
+    const data = (await response.json()) as CloudPullResponse;
+    if (data.cloud_head_timestamp) {
+      saveLastCloudPullHead(cloudSyncUrl, data.cloud_head_timestamp);
+    }
+    return data;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+export interface CloudSyncReceipt {
+  cloud_reference: string;
+  cloud_delta?: Record<string, Array<Record<string, unknown>>>;
+  remappings: ValveIdRemapping[];
+  cloud_head_timestamp?: string;
+  pulled_conflicts_count: number;
+  next_available_tag?: string;
+}
+
+export type CloudSyncPhase = 'pulling' | 'rebasing' | 'pushing';
+
+export async function syncBundleWithCloud(
+  bundle: SyncExportBundle,
+  options?: { onPhase?: (phase: CloudSyncPhase) => void },
+): Promise<CloudSyncReceipt> {
+  const { cloudSyncUrl, tabletDeviceName } = getNetworkConfig();
+
+  // Git-style Step A: Pull Cloud head & check for offline IVLMF-XXXXXX ID collisions before pushing
+  let pullResult: CloudPullResponse | null = null;
+  let clientRemappings: ValveIdRemapping[] = [];
+  let bundleToPush = bundle;
+
+  options?.onPhase?.('pulling');
+  try {
+    const candidates = extractCandidateValves(bundle);
+    pullResult = await pullCloudState(candidates, bundle.source_device_name);
+    if (pullResult.conflicts.length > 0) {
+      options?.onPhase?.('rebasing');
+      clientRemappings = pullResult.conflicts;
+      bundleToPush = rebaseBundleWithRemappings(bundle, clientRemappings);
+    }
+  } catch (err) {
+    // Allow graceful fallback only if the remote cloud endpoint does not implement /pull (HTTP 404/405);
+    // surface network/offline errors immediately so the user knows to switch to mobile data.
+    const msg = err instanceof Error ? err.message : '';
+    if (!/HTTP (404|405)\b/.test(msg)) {
+      throw err;
+    }
+  }
+
+  // Git-style Step B: Push rebased bundle atomically; Cloud lock resolves any simultaneous-push race
+  options?.onPhase?.('pushing');
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
   try {
     const response = await fetch(cloudSyncUrl, {
       method: 'POST',
@@ -366,17 +537,32 @@ export async function syncBundleWithCloud(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        bundle,
+        bundle: bundleToPush,
         tablet_device_name: tabletDeviceName,
+        pulled_cloud_head: pullResult?.cloud_head_timestamp ?? null,
+        client_remappings: clientRemappings,
       }),
     });
     if (!response.ok) {
       throw new Error(`Cloud HTTP ${response.status}`);
     }
     const data = (await response.json()) as Partial<CloudSyncReceipt>;
+    if (data.cloud_head_timestamp) {
+      saveLastCloudPullHead(cloudSyncUrl, data.cloud_head_timestamp);
+    }
+    const finalRemappings =
+      Array.isArray(data.remappings) && data.remappings.length > 0
+        ? data.remappings
+        : clientRemappings;
+    const mergedDelta = mergeDeltaPayloads(pullResult?.cloud_delta, data.cloud_delta);
+
     return {
       cloud_reference: data.cloud_reference || `cloud-${bundle.sync_id.slice(0, 8)}`,
-      cloud_delta: data.cloud_delta,
+      cloud_delta: mergedDelta,
+      remappings: finalRemappings,
+      cloud_head_timestamp: data.cloud_head_timestamp ?? pullResult?.cloud_head_timestamp,
+      pulled_conflicts_count: clientRemappings.length,
+      next_available_tag: data.next_available_tag ?? pullResult?.next_available_tag,
     };
   } finally {
     window.clearTimeout(timeout);
