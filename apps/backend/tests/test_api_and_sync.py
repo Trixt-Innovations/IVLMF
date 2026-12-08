@@ -441,5 +441,276 @@ class FastAPIAndSyncTestSuite(unittest.TestCase):
         self.assertEqual(len(cloud_scan.json()["predictions"]), 5)
 
 
+class MultiWorkbenchCloudSyncTestSuite(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.factory = _build_test_session_factory()
+        with cls.factory() as session:
+            seed_database(session)
+
+        def _override_get_db() -> Generator[Session, None, None]:
+            db = cls.factory()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = _override_get_db
+        cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        app.dependency_overrides.clear()
+
+    def test_multi_workbench_pull_before_push_and_concurrent_id_rearrangement(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime, timezone
+
+        # 1. Check current Cloud head sequence via GET /api/sync/pull
+        head = self.client.get("/api/sync/pull")
+        self.assertEqual(head.status_code, 200)
+        head_body = head.json()
+        next_tag = head_body["next_available_tag"]
+        next_seq = head_body["highest_ivlmf_sequence"] + 1
+        self.assertEqual(next_tag, f"IVLMF-{next_seq:06d}")
+
+        def _make_offline_bundle(
+            *,
+            source_name: str,
+            valve_tag: str,
+            manufacturer: str,
+        ) -> tuple[str, dict[str, Any]]:
+            v_id = str(uuid4())
+            p_id = str(uuid4())
+            w_id = str(uuid4())
+            t_id = str(uuid4())
+            now_iso = datetime.now(timezone.utc).isoformat()
+            pp_num = f"DVP-{valve_tag}"
+            bundle = {
+                "bundle_version": "1.0",
+                "sync_id": str(uuid4()),
+                "exported_at": now_iso,
+                "since": None,
+                "source_device_name": source_name,
+                "total_records": 4,
+                "counts": {"valves": 1, "passports": 1, "visits": 1, "test_records": 1},
+                "payload": {
+                    "valves": [
+                        {
+                            "valve_id": v_id,
+                            "valve_tag": valve_tag,
+                            "manufacturer": manufacturer,
+                            "valve_size": "2J3",
+                            "orifice_designation": "J",
+                            "set_pressure": 40.0,
+                            "operational_status": "IN_SERVICE",
+                            "created_at": now_iso,
+                            "updated_at": now_iso,
+                        }
+                    ],
+                    "passports": [
+                        {
+                            "passport_id": p_id,
+                            "valve_id": v_id,
+                            "passport_number": pp_num,
+                            "qr_code_value": f"ivlmf://passport/{pp_num}",
+                            "passport_status": "ACTIVE",
+                            "created_at": now_iso,
+                            "passport_version": 1,
+                        }
+                    ],
+                    "visits": [
+                        {
+                            "visit_id": w_id,
+                            "valve_id": v_id,
+                            "visit_number": 1,
+                            "date_received": now_iso,
+                            "disposition": "RELEASED_TO_SERVICE",
+                            "created_at": now_iso,
+                        }
+                    ],
+                    "test_records": [
+                        {
+                            "test_id": t_id,
+                            "visit_id": w_id,
+                            "test_stage": "AS_FOUND",
+                            "test_type": "SET_PRESSURE",
+                            "test_date": now_iso,
+                            "required_set_pressure": 40.0,
+                            "pop_1_pressure": 40.2,
+                            "pop_2_pressure": 40.1,
+                            "reseat_pressure": 36.4,
+                            "height_1_mm": 18.0,
+                            "height_2_mm": 18.0,
+                            "remarks": "OK",
+                            "test_result": "PASS",
+                            "data_origin": "REAL",
+                        }
+                    ],
+                },
+            }
+            return v_id, bundle
+
+        # 2. Workbench A & Workbench B both created `next_tag` independently while offline!
+        valve_a_id, bundle_a = _make_offline_bundle(
+            source_name="Jetson-Workbench-A",
+            valve_tag=next_tag,
+            manufacturer="Anderson Greenwood",
+        )
+        valve_b_id, bundle_b = _make_offline_bundle(
+            source_name="Jetson-Workbench-B",
+            valve_tag=next_tag,
+            manufacturer="Crosby",
+        )
+
+        # Workbench A pulls (no conflict) and pushes first
+        pull_a = self.client.post(
+            "/api/sync/pull",
+            json={
+                "tablet_device_name": "Tablet-A",
+                "candidate_valves": [{"valve_id": valve_a_id, "valve_tag": next_tag}],
+            },
+        )
+        self.assertEqual(pull_a.status_code, 200)
+        self.assertEqual(pull_a.json()["conflicts"], [])
+
+        push_a = self.client.post(
+            "/api/sync",
+            json={"bundle": bundle_a, "tablet_device_name": "Tablet-A"},
+        )
+        self.assertEqual(push_a.status_code, 200)
+        self.assertEqual(push_a.json()["records_failed"], 0)
+        self.assertEqual(push_a.json()["remappings"], [])
+
+        # Workbench B now pulls BEFORE pushing -> Cloud detects collision & suggests rearranged ID!
+        pull_b = self.client.post(
+            "/api/sync/pull",
+            json={
+                "tablet_device_name": "Tablet-B",
+                "candidate_valves": [{"valve_id": valve_b_id, "valve_tag": next_tag}],
+            },
+        )
+        self.assertEqual(pull_b.status_code, 200)
+        pull_b_body = pull_b.json()
+        self.assertEqual(len(pull_b_body["conflicts"]), 1)
+        conflict_b = pull_b_body["conflicts"][0]
+        self.assertEqual(conflict_b["valve_id"], valve_b_id)
+        self.assertEqual(conflict_b["old_valve_tag"], next_tag)
+        expected_b_tag = f"IVLMF-{next_seq + 1:06d}"
+        self.assertEqual(conflict_b["new_valve_tag"], expected_b_tag)
+
+        # Workbench B rebases its bundle locally & pushes
+        bundle_b["payload"]["valves"][0]["valve_tag"] = conflict_b["new_valve_tag"]
+        bundle_b["payload"]["passports"][0]["passport_number"] = conflict_b["new_passport_number"]
+        bundle_b["payload"]["passports"][0]["qr_code_value"] = conflict_b["new_qr_code_value"]
+        push_b = self.client.post(
+            "/api/sync",
+            json={
+                "bundle": bundle_b,
+                "tablet_device_name": "Tablet-B",
+                "pulled_cloud_head": pull_b_body["cloud_head_timestamp"],
+                "client_remappings": [conflict_b],
+            },
+        )
+        self.assertEqual(push_b.status_code, 200)
+        push_b_body = push_b.json()
+        self.assertEqual(push_b_body["records_failed"], 0)
+        self.assertEqual(push_b_body["remappings"][0]["old_valve_tag"], next_tag)
+        self.assertEqual(push_b_body["remappings"][0]["new_valve_tag"], expected_b_tag)
+
+        # 3. Simultaneous concurrent push race: Workbench C & D push the EXACT same tag at the same time!
+        race_tag = push_b_body["next_available_tag"]
+        valve_c_id, bundle_c = _make_offline_bundle(
+            source_name="Jetson-Workbench-C",
+            valve_tag=race_tag,
+            manufacturer="Consolidated",
+        )
+        valve_d_id, bundle_d = _make_offline_bundle(
+            source_name="Jetson-Workbench-D",
+            valve_tag=race_tag,
+            manufacturer="Leser",
+        )
+
+        def _push_bundle(payload: dict[str, Any]) -> dict[str, Any]:
+            r = self.client.post("/api/sync", json=payload)
+            self.assertEqual(r.status_code, 200)
+            return r.json()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_c = pool.submit(
+                _push_bundle, {"bundle": bundle_c, "tablet_device_name": "Tablet-C"}
+            )
+            fut_d = pool.submit(
+                _push_bundle, {"bundle": bundle_d, "tablet_device_name": "Tablet-D"}
+            )
+            res_c = fut_c.result()
+            res_d = fut_d.result()
+
+        self.assertEqual(res_c["records_failed"], 0)
+        self.assertEqual(res_d["records_failed"], 0)
+        # Exactly one of C or D was atomically rearranged to prevent duplicate IVLMF IDs
+        all_race_remaps = res_c["remappings"] + res_d["remappings"]
+        self.assertEqual(len(all_race_remaps), 1)
+        self.assertEqual(all_race_remaps[0]["old_valve_tag"], race_tag)
+        self.assertNotEqual(all_race_remaps[0]["new_valve_tag"], race_tag)
+
+        # Both valves exist in Cloud with distinct IVLMF tags
+        lookup_c = self.client.get(f"/api/passports/{valve_c_id}")
+        lookup_d = self.client.get(f"/api/passports/{valve_d_id}")
+        self.assertEqual(lookup_c.status_code, 200)
+        self.assertEqual(lookup_d.status_code, 200)
+        self.assertNotEqual(
+            lookup_c.json()["valve"]["valve_tag"],
+            lookup_d.json()["valve"]["valve_tag"],
+        )
+
+        # 4. Simulate Jetson-side two-phase rename via /api/sync/ack with id_remappings
+        # Create an offline passport on a fresh "edge" valve, export, and ack with a cloud remapping
+        edge_created = self.client.post(
+            "/api/passports",
+            json={
+                "manufacturer": "Farris",
+                "valve_size": "2J3",
+                "set_pressure": 55.0,
+            },
+        )
+        self.assertEqual(edge_created.status_code, 201)
+        edge_valve = edge_created.json()["valve"]
+        old_edge_tag = edge_valve["valve_tag"]
+        edge_exp = self.client.get("/api/sync/export")
+        self.assertEqual(edge_exp.status_code, 200)
+        edge_sync_id = edge_exp.json()["sync_id"]
+        reassigned_tag = "IVLMF-999001"
+        edge_ack = self.client.post(
+            "/api/sync/ack",
+            json={
+                "sync_id": edge_sync_id,
+                "sync_status": "COMPLETED",
+                "cloud_reference": "CLOUD-TEST-REMAP-01",
+                "tablet_device_name": "Tablet-Edge",
+                "id_remappings": [
+                    {
+                        "valve_id": edge_valve["valve_id"],
+                        "old_valve_tag": old_edge_tag,
+                        "new_valve_tag": reassigned_tag,
+                        "old_passport_number": f"DVP-{old_edge_tag}",
+                        "new_passport_number": f"DVP-{reassigned_tag}",
+                        "new_qr_code_value": f"ivlmf://passport/DVP-{reassigned_tag}",
+                        "reason": "Cloud conflict test",
+                    }
+                ],
+            },
+        )
+        self.assertEqual(edge_ack.status_code, 200)
+        self.assertEqual(len(edge_ack.json()["applied_remappings"]), 1)
+        renamed_lookup = self.client.get(f"/api/passports/{reassigned_tag}")
+        self.assertEqual(renamed_lookup.status_code, 200)
+        self.assertEqual(renamed_lookup.json()["valve"]["valve_id"], edge_valve["valve_id"])
+        self.assertEqual(
+            renamed_lookup.json()["passport"]["passport_number"],
+            f"DVP-{reassigned_tag}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
