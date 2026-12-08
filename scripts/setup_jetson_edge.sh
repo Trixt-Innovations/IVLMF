@@ -35,7 +35,7 @@ RUN_SEED=false
 SETUP_HOTSPOT=false
 HOTSPOT_SSID="IVLMF-Workshop"
 HOTSPOT_PASS="ValveEdge2026"
-HOTSPOT_IFACE="wlan0"
+HOTSPOT_IFACE=""
 JETSON_CUDA_INDEX="${JETSON_PIP_INDEX:-https://pypi.jetson-ai-lab.io/jp6/cu126}"
 
 while [[ $# -gt 0 ]]; do
@@ -227,12 +227,21 @@ else
   echo "  -> NOTE: ${FRONTEND_DIST} not found yet. Build on PC via deploy_to_jetson.ps1 or run 'npm run build' in apps/frontend."
 fi
 
+# Build explicit HTTPS site addresses (hotspot 10.42.0.1 + all current LAN/USB IPs)
+# so Caddy's `tls internal` issues valid IP certificates without ERR_SSL_PROTOCOL_ERROR.
+CADDY_HTTPS_SITES="https://10.42.0.1"
+for ip in $(hostname -I 2>/dev/null || true); do
+  if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$ip" != "10.42.0.1" && "$ip" != 127.* ]]; then
+    CADDY_HTTPS_SITES="${CADDY_HTTPS_SITES}, https://${ip}"
+  fi
+done
+
 sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
 {
     local_certs
 }
 
-https:// {
+${CADDY_HTTPS_SITES} {
     tls internal
 
     handle /api/* {
@@ -265,11 +274,16 @@ http://:8080 {
 }
 EOF
 
+sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl enable caddy
 sudo systemctl restart caddy
 
 # --- 7. Optional Offline Workshop Wi-Fi Hotspot ---
 if [[ "${SETUP_HOTSPOT}" == "true" ]]; then
+  if [[ -z "${HOTSPOT_IFACE}" ]]; then
+    HOTSPOT_IFACE="$(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}')"
+    HOTSPOT_IFACE="${HOTSPOT_IFACE:-wlan0}"
+  fi
   echo "[7/7] Configuring offline Workshop Wi-Fi Hotspot '${HOTSPOT_SSID}' on ${HOTSPOT_IFACE}..."
   if (( ${#HOTSPOT_PASS} < 8 )); then
     echo "ERROR: Wi-Fi WPA2 password must be at least 8 characters."
@@ -285,7 +299,7 @@ if [[ "${SETUP_HOTSPOT}" == "true" ]]; then
     ssid "${HOTSPOT_SSID}" \
     band bg \
     password "${HOTSPOT_PASS}"
-  sudo nmcli connection modify "IVLMF-Hotspot" connection.autoconnect yes ipv4.method shared
+  sudo nmcli connection modify "IVLMF-Hotspot" connection.autoconnect yes connection.autoconnect-priority 100 ipv4.method shared
   sudo nmcli connection up "IVLMF-Hotspot"
 else
   echo "[7/7] Skipping Wi-Fi hotspot creation (pass --setup-hotspot when connected via Ethernet/HDMI)."
