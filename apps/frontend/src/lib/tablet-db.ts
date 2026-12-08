@@ -1,5 +1,10 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { PassportDetailResponse, SyncAckRequest, SyncExportBundle } from '@/lib/types';
+import type {
+  PassportDetailResponse,
+  SyncAckRequest,
+  SyncExportBundle,
+  ValveIdRemapping,
+} from '@/lib/types';
 
 export interface CachedPassportRecord {
   passportId: string;
@@ -27,6 +32,7 @@ export interface PendingJetsonAck {
   syncId: string;
   queuedAt: string;
   ackPayload: SyncAckRequest;
+  remappings?: ValveIdRemapping[];
 }
 
 export interface PendingCloudImport {
@@ -196,10 +202,47 @@ export async function stageExportBundleForCloud(bundle: SyncExportBundle): Promi
   notifyTabletDbChanged();
 }
 
+export async function applyRemappingsToCachedPassports(
+  remappings: ValveIdRemapping[],
+): Promise<void> {
+  if (remappings.length === 0) return;
+  const byValveId = new Map(remappings.map((r) => [r.valve_id, r]));
+
+  await tabletDb.transaction('rw', tabletDb.cachedPassports, async () => {
+    for (const [valveId, remap] of byValveId.entries()) {
+      const matches = await tabletDb.cachedPassports.where('valveId').equals(valveId).toArray();
+      for (const rec of matches) {
+        const updatedDetail: PassportDetailResponse = {
+          ...rec.detail,
+          valve: {
+            ...rec.detail.valve,
+            valve_tag: remap.new_valve_tag,
+          },
+          passport: {
+            ...rec.detail.passport,
+            passport_number: remap.new_passport_number,
+            qr_code_value: remap.new_qr_code_value,
+          },
+        };
+        await tabletDb.cachedPassports.put({
+          ...rec,
+          valveTag: remap.new_valve_tag.toUpperCase(),
+          passportNumber: remap.new_passport_number.toUpperCase(),
+          qrCodeValue: remap.new_qr_code_value,
+          cachedAt: new Date().toISOString(),
+          detail: updatedDetail,
+        });
+      }
+    }
+  });
+  notifyTabletDbChanged();
+}
+
 export async function markBundleUploadedAndQueueJetsonAck(
   syncId: string,
   cloudReference: string,
   tabletDeviceName: string,
+  idRemappings: ValveIdRemapping[] = [],
 ): Promise<void> {
   await tabletDb.transaction('rw', tabletDb.pendingUploads, tabletDb.pendingAcks, async () => {
     const existing = await tabletDb.pendingUploads.get(syncId);
@@ -213,14 +256,19 @@ export async function markBundleUploadedAndQueueJetsonAck(
     await tabletDb.pendingAcks.put({
       syncId,
       queuedAt: new Date().toISOString(),
+      remappings: idRemappings,
       ackPayload: {
         sync_id: syncId,
         sync_status: 'COMPLETED',
         cloud_reference: cloudReference,
         tablet_device_name: tabletDeviceName,
+        id_remappings: idRemappings,
       },
     });
   });
+  if (idRemappings.length > 0) {
+    await applyRemappingsToCachedPassports(idRemappings);
+  }
   notifyTabletDbChanged();
 }
 

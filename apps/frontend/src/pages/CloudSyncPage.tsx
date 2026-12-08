@@ -1,18 +1,23 @@
+import { ArrowRight, GitBranch } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import { FloatingSyncGuide } from '@/components/sync/FloatingSyncGuide';
 import { Button } from '@/components/ui/button';
 import {
   exportDeltaFromJetson,
   fetchSyncPreview,
   fetchSyncStatus,
   getNetworkConfig,
+  pullCloudState,
   sendCloudImportToJetson,
   sendSyncAckToJetson,
   subscribeNetworkConfig,
   syncBundleWithCloud,
+  type CloudSyncPhase,
 } from '@/lib/api';
 import {
+  applyRemappingsToCachedPassports,
   clearDeliveredCloudImport,
   clearDeliveredJetsonAck,
   listPendingAcks,
@@ -26,7 +31,7 @@ import {
   type PendingJetsonAck,
   type PendingUploadBundle,
 } from '@/lib/tablet-db';
-import type { SyncPreviewResponse, SyncStatusResponse } from '@/lib/types';
+import type { SyncPreviewResponse, SyncStatusResponse, ValveIdRemapping } from '@/lib/types';
 
 const PREVIEW_PAGE_SIZE = 5;
 
@@ -36,6 +41,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
   const previewPanelId = useId();
 
   const [netCfg, setNetCfg] = useState(() => getNetworkConfig());
+  const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [jetsonSync, setJetsonSync] = useState<SyncStatusResponse | null>(null);
   const [loadingJetsonStatus, setLoadingJetsonStatus] = useState(false);
   const [loadingLocalQueues, setLoadingLocalQueues] = useState(true);
@@ -43,8 +49,10 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
   const [uploads, setUploads] = useState<PendingUploadBundle[]>([]);
   const [acks, setAcks] = useState<PendingJetsonAck[]>([]);
   const [imports, setImports] = useState<PendingCloudImport[]>([]);
+  const [recentRemappings, setRecentRemappings] = useState<ValveIdRemapping[]>([]);
 
   const [busyStep, setBusyStep] = useState<1 | 2 | 3 | null>(null);
+  const [cloudPhase, setCloudPhase] = useState<CloudSyncPhase | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -88,9 +96,15 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     void loadLocalQueues();
     const unsubDb = subscribeTabletDb(() => void loadLocalQueues());
     const unsubCfg = subscribeNetworkConfig(() => setNetCfg(getNetworkConfig()));
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     return () => {
       unsubDb();
       unsubCfg();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, [loadLocalQueues]);
 
@@ -169,6 +183,9 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
       await loadJetsonStatus();
       toast.success(
         `Staged ${passportCount} ${passportCount === 1 ? 'passport' : 'passports'} on tablet`,
+        {
+          description: 'Disconnect from IVLMF hotspot and use mobile data to upload.',
+        },
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to pull from Jetson');
@@ -177,60 +194,135 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     }
   };
 
-  // Step 2: Upload staged passports from Tablet IndexedDB to Cloud (or Simulator)
+  // Step 2a: Git-style Pull-Before-Push & Upload staged passports from Tablet IndexedDB to Cloud
   const handleSyncWithCloud = async () => {
     if (readyUploads.length === 0) return;
     setBusyStep(2);
+    setCloudPhase('pulling');
     try {
       let syncedPassports = 0;
+      const allRemappings: ValveIdRemapping[] = [];
+
       for (const item of readyUploads) {
-        const receipt = await syncBundleWithCloud(item.bundle);
+        const receipt = await syncBundleWithCloud(item.bundle, {
+          onPhase: (phase) => setCloudPhase(phase),
+        });
         await markBundleUploadedAndQueueJetsonAck(
           item.syncId,
           receipt.cloud_reference,
           netCfg.tabletDeviceName,
+          receipt.remappings,
         );
         if (receipt.cloud_delta) {
           await stageCloudImportForJetson(receipt.cloud_reference, receipt.cloud_delta);
         }
+        if (receipt.remappings.length > 0) {
+          allRemappings.push(...receipt.remappings);
+        }
         syncedPassports +=
           item.bundle.counts?.passports ?? item.bundle.counts?.valves ?? 1;
       }
-      toast.success(
-        `Uploaded ${syncedPassports} ${syncedPassports === 1 ? 'passport' : 'passports'} to cloud`,
-      );
+
+      if (allRemappings.length > 0) {
+        setRecentRemappings(allRemappings);
+        toast.success(
+          `Uploaded ${syncedPassports} ${syncedPassports === 1 ? 'passport' : 'passports'} · ${allRemappings.length} ID rearranged`,
+          {
+            description:
+              'Reconnect to IVLMF hotspot and tap Confirm on Jetson to apply updated IDs and receipt.',
+          },
+        );
+      } else {
+        toast.success(
+          `Uploaded ${syncedPassports} ${syncedPassports === 1 ? 'passport' : 'passports'} to cloud`,
+          {
+            description: 'Reconnect to IVLMF hotspot to deliver the receipt to Jetson.',
+          },
+        );
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Cloud upload failed');
+      toast.error(err instanceof Error ? err.message : 'Cloud upload failed', {
+        description: 'Make sure you disconnected from the IVLMF hotspot and enabled mobile data.',
+      });
     } finally {
       setBusyStep(null);
+      setCloudPhase(null);
     }
   };
 
-  // Step 3: Deliver Cloud receipts & any downloaded updates back to Jetson
+  // Step 2b: Pull-only from Cloud when no uploads are staged (keeps local workbench ID sequence ahead of peers)
+  const handlePullOnlyFromCloud = async () => {
+    setBusyStep(2);
+    setCloudPhase('pulling');
+    try {
+      const pullRes = await pullCloudState();
+      if (pullRes.delta_record_count > 0) {
+        await stageCloudImportForJetson(`cloud-pull-${pullRes.cloud_head_timestamp.slice(0, 19)}`, pullRes.cloud_delta);
+        toast.success(`Pulled ${pullRes.delta_record_count} cloud updates`, {
+          description: `Next free ID: ${pullRes.next_available_tag}. Reconnect to IVLMF to deliver to Jetson.`,
+        });
+      } else {
+        toast.info('Cloud is already up to date', {
+          description: `Next free ID: ${pullRes.next_available_tag}`,
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Cloud pull failed', {
+        description: 'Disconnect from the IVLMF hotspot and use mobile data to reach Cloud.',
+      });
+    } finally {
+      setBusyStep(null);
+      setCloudPhase(null);
+    }
+  };
+
+  // Step 3: Deliver Cloud receipts, ID rearrangements & peer updates back to Jetson
   const handleDeliverToJetson = async () => {
     if (acks.length === 0 && imports.length === 0) return;
     setBusyStep(3);
     try {
+      const appliedAll: ValveIdRemapping[] = [];
+
+      // Always deliver Acks FIRST so any Cloud-rearranged IDs rename locally before importing peer valves
       for (const ack of acks) {
-        await sendSyncAckToJetson(ack.ackPayload);
+        const ackRes = await sendSyncAckToJetson(ack.ackPayload);
+        if (ackRes.applied_remappings && ackRes.applied_remappings.length > 0) {
+          appliedAll.push(...ackRes.applied_remappings);
+        }
         await clearDeliveredJetsonAck(ack.syncId);
       }
+
       for (const imp of imports) {
-        await sendCloudImportToJetson({
+        const impRes = await sendCloudImportToJetson({
           cloud_reference: imp.cloudReference,
           tablet_device_name: netCfg.tabletDeviceName,
           payload: imp.payload,
         });
+        if (impRes.local_remappings && impRes.local_remappings.length > 0) {
+          appliedAll.push(...impRes.local_remappings);
+        }
         await clearDeliveredCloudImport(imp.id);
       }
+
+      if (appliedAll.length > 0) {
+        await applyRemappingsToCachedPassports(appliedAll);
+        setRecentRemappings(appliedAll);
+      }
+
       await loadJetsonStatus();
       if (previewOpen) {
         setPreviewPage(0);
         void loadPreviewPage(0);
       }
-      toast.success('Confirmed sync on Jetson');
+      toast.success(
+        appliedAll.length > 0
+          ? `Confirmed on Jetson · ${appliedAll.length} ID updated`
+          : 'Confirmed sync receipt on Jetson',
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to deliver to Jetson');
+      toast.error(err instanceof Error ? err.message : 'Failed to deliver to Jetson', {
+        description: 'Reconnect your tablet to IVLMF-Workshop Wi-Fi and try again.',
+      });
     } finally {
       setBusyStep(null);
     }
@@ -251,6 +343,14 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
 
   const step3Count = acks.length + imports.length;
   const isHistoryLoading = loadingJetsonStatus || loadingLocalQueues;
+
+  // Combine queued ack remappings (persisted in IndexedDB) + recently applied session remappings
+  const pendingRemappings = acks.flatMap((a) => a.remappings ?? a.ackPayload.id_remappings ?? []);
+  const displayedRemappingsMap = new Map<string, ValveIdRemapping>();
+  for (const r of [...recentRemappings, ...pendingRemappings]) {
+    displayedRemappingsMap.set(r.valve_id, r);
+  }
+  const displayedRemappings = Array.from(displayedRemappingsMap.values());
 
   // Build unified Sync History rows (Timestamp, Valves Involved, Status: Pulled | Uploaded | Confirmed)
   const ackIds = new Set(acks.map((a) => a.syncId));
@@ -324,8 +424,15 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
     b.rawTimestamp.localeCompare(a.rawTimestamp),
   );
 
+  const step2BusyLabel =
+    cloudPhase === 'pulling'
+      ? 'Pulling cloud IDs...'
+      : cloudPhase === 'rebasing'
+        ? 'Rearranging IDs...'
+        : 'Uploading to cloud...';
+
   return (
-    <div className="max-w-5xl w-full mx-auto px-6 md:px-10 py-10 space-y-10">
+    <div className="max-w-5xl w-full mx-auto px-6 md:px-10 pt-10 pb-36 space-y-10">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">Cloud Sync</h1>
@@ -355,7 +462,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
                 </div>
                 <p className="text-xs text-zinc-500">
                   {!jetsonReachable
-                    ? 'Connect to workshop Wi-Fi'
+                    ? 'Connect to IVLMF Wi-Fi'
                     : pendingPassportsCount === 0
                       ? 'All passports synced'
                       : pendingPassportsCount === 1
@@ -404,7 +511,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
         {/* Step 2 */}
         <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between space-y-6">
           <div className="space-y-3">
-            <span className="text-xs font-medium text-zinc-500">2 · Sync with Cloud</span>
+            <span className="text-xs font-medium text-zinc-500">2 · Pull &amp; Push to Cloud</span>
             {loadingLocalQueues || busyStep === 2 ? (
               <div className="space-y-2.5 animate-pulse">
                 <div className="h-9 w-14 rounded-lg bg-zinc-200/80 dark:bg-zinc-800" />
@@ -413,21 +520,34 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
             ) : (
               <>
                 <div className="text-3xl font-semibold text-[#DC3545]">{readyPassportsCount}</div>
-                <p className="text-xs text-zinc-500 truncate">
-                  {netCfg.mockCloudMode ? 'Local Simulator active' : netCfg.cloudSyncUrl}
-                </p>
+                <p className="text-xs text-zinc-500 truncate">{netCfg.cloudSyncUrl}</p>
               </>
             )}
           </div>
 
-          <Button
-            variant={readyUploads.length > 0 ? 'default' : 'outline'}
-            disabled={loadingLocalQueues || readyUploads.length === 0 || busyStep !== null}
-            onClick={() => void handleSyncWithCloud()}
-            className="w-full"
-          >
-            {busyStep === 2 ? 'Uploading...' : 'Upload to Cloud'}
-          </Button>
+          <div className="space-y-2.5">
+            <Button
+              variant={readyUploads.length > 0 ? 'default' : 'outline'}
+              disabled={loadingLocalQueues || readyUploads.length === 0 || busyStep !== null}
+              onClick={() => void handleSyncWithCloud()}
+              className="w-full"
+            >
+              {busyStep === 2 ? step2BusyLabel : 'Pull & Upload to Cloud'}
+            </Button>
+
+            {readyUploads.length === 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loadingLocalQueues || busyStep !== null}
+                onClick={() => void handlePullOnlyFromCloud()}
+                className="w-full"
+              >
+                {busyStep === 2 ? 'Pulling...' : 'Pull Cloud Updates'}
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Step 3 */}
@@ -461,6 +581,57 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
           </Button>
         </div>
       </div>
+
+      {/* Rearranged IVLMF-XXXXXX IDs Notice (shown whenever Cloud reconciled a cross-workbench collision) */}
+      {displayedRemappings.length > 0 && (
+        <section
+          aria-label="Rearranged Valve IDs"
+          className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <GitBranch aria-hidden="true" className="w-4 h-4 text-amber-700 dark:text-amber-300" />
+              <h2 className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                Cloud ID Reconciliation ({displayedRemappings.length})
+              </h2>
+            </div>
+            {pendingRemappings.length === 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setRecentRemappings([])}
+              >
+                Dismiss
+              </Button>
+            )}
+          </div>
+          <p className="text-xs text-amber-900/90 dark:text-amber-200/90">
+            Another offline workbench already claimed the same ID on the cloud. These passports were
+            automatically rearranged so no duplicate IDs exist:
+          </p>
+          <ul className="space-y-1.5 text-xs">
+            {displayedRemappings.map((r) => (
+              <li
+                key={r.valve_id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-white/80 dark:bg-zinc-900/70 px-3.5 py-2"
+              >
+                <span className="inline-flex items-center gap-2 font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                  <span className="line-through text-zinc-500">{r.old_valve_tag}</span>
+                  <ArrowRight aria-hidden="true" className="w-3.5 h-3.5 text-[#DC3545]" />
+                  <Link
+                    to={`/passports?code=${encodeURIComponent(r.new_passport_number)}`}
+                    className="text-[#DC3545] hover:underline"
+                  >
+                    {r.new_valve_tag}
+                  </Link>
+                </span>
+                <span className="text-[11px] text-zinc-500">{r.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* Paginated Pending Passports to Sync Table */}
       {previewOpen && (
@@ -565,7 +736,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
                             )}
                           </th>
                           <td data-label="Visit" className="py-3 px-3 tabular-nums">
-                            #{item.visit_number}
+                            {item.visit_number > 0 ? `#${item.visit_number}` : 'New'}
                           </td>
                           <td data-label="Test Date" className="py-3 px-3 text-zinc-500 tabular-nums">
                             {item.test_date ? item.test_date.slice(0, 10) : '—'}
@@ -581,10 +752,12 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
                                   ? 'bg-red-50 text-[#DC3545] dark:bg-red-950/50'
                                   : item.test_result === 'INDETERMINATE'
                                     ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : item.test_result
+                                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
                               }`}
                             >
-                              {item.test_result ?? '—'}
+                              {item.test_result ?? 'Passport'}
                             </span>
                           </td>
                           <td data-label="Condition" className="py-3 px-3">
@@ -747,6 +920,14 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
           </div>
         )}
       </div>
+
+      {/* Floating Tablet Network Guide (Disconnect IVLMF Hotspot -> Mobile Data -> Reconnect for Receipt) */}
+      <FloatingSyncGuide
+        jetsonReachable={jetsonReachable}
+        browserOnline={browserOnline}
+        readyUploadsCount={readyUploads.length}
+        pendingDeliveriesCount={step3Count}
+      />
     </div>
   );
 }

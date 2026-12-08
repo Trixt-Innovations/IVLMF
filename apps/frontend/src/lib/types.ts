@@ -204,6 +204,32 @@ export interface SyncStatusResponse {
   archived_model_versions?: string[];
 }
 
+export interface ValveIdRemapping {
+  valve_id: string;
+  old_valve_tag: string;
+  new_valve_tag: string;
+  old_passport_number?: string | null;
+  new_passport_number: string;
+  new_qr_code_value: string;
+  reason: string;
+}
+
+export interface CloudPullCandidateValve {
+  valve_id: string;
+  valve_tag: string;
+  passport_number?: string | null;
+  serial_number?: string | null;
+}
+
+export interface CloudPullResponse {
+  cloud_head_timestamp: string;
+  highest_ivlmf_sequence: number;
+  next_available_tag: string;
+  conflicts: ValveIdRemapping[];
+  cloud_delta: Record<string, Array<Record<string, unknown>>>;
+  delta_record_count: number;
+}
+
 export interface SyncAckResponse {
   sync_id: string;
   sync_status: string;
@@ -214,6 +240,7 @@ export interface SyncAckResponse {
   new_model_version?: string | null;
   previous_model_version?: string | null;
   retrained_models_count?: number;
+  applied_remappings?: ValveIdRemapping[];
 }
 
 export interface SyncPreviewItemOut {
@@ -265,6 +292,7 @@ export interface SyncAckRequest {
   records_succeeded?: number;
   records_failed?: number;
   error_details?: Record<string, unknown> | null;
+  id_remappings?: ValveIdRemapping[];
 }
 
 export interface SyncImportRequest {
@@ -273,6 +301,16 @@ export interface SyncImportRequest {
   tablet_device_name?: string;
   tablet_serial_number?: string | null;
   payload: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface SyncImportResponse {
+  sync_id: string;
+  sync_status: string;
+  records_processed: number;
+  records_succeeded: number;
+  records_failed: number;
+  imported_counts: Record<string, number>;
+  local_remappings?: ValveIdRemapping[];
 }
 
 export interface PassportCreatePayload {
