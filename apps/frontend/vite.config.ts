@@ -15,7 +15,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['logo.svg'],
       manifest: {
-        name: 'Trixt Valve Info — IVLMF Edge AI',
+        name: 'IVLMF — Valve Lifecycle & Edge AI',
         short_name: 'Valve Info',
         description:
           'Offline-first Digital Valve Passport & Jetson Edge AI workshop tablet companion with data-mule Cloud Sync.',
@@ -36,6 +36,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//, /^\/ca\.crt$/],
       },
     }),
   ],
