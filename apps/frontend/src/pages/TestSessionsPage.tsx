@@ -168,7 +168,7 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
               }}
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="ivlmf-contain-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
                 <span className="text-xs font-medium text-zinc-500">Fused Health</span>
                 <div className="text-3xl font-semibold">
@@ -251,7 +251,7 @@ export function TestSessionsPage({ jetsonReachable }: { jetsonReachable: boolean
 
             {resolvedPhysics && <PhysicsPlausibilityCard physics={resolvedPhysics} />}
 
-            <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
+            <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold">Technical Justification</h2>
                 <span className="text-xs text-zinc-500">

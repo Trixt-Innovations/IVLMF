@@ -180,7 +180,7 @@ export function AboutPage() {
             return (
               <div
                 key={item.step}
-                className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-3"
+                className="ivlmf-contain-card rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div className="h-10 w-10 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-100 dark:border-red-900/50 flex items-center justify-center text-[#DC3545]">
@@ -203,7 +203,7 @@ export function AboutPage() {
       </section>
 
       {/* Edge-to-Cloud Architecture */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <section className="ivlmf-deferred-section grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-6">
           <AboutImage
             title="Edge-to-Cloud System Architecture"
@@ -276,7 +276,7 @@ export function AboutPage() {
       </section>
 
       {/* Physics-Informed AI Engine */}
-      <section className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 md:p-8 space-y-6">
+      <section className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 md:p-8 space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-4">
             <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#DC3545]">
@@ -323,7 +323,7 @@ export function AboutPage() {
       </section>
 
       {/* Workshop & Hardware Gallery */}
-      <section className="space-y-5">
+      <section className="ivlmf-deferred-section space-y-5">
         <div className="space-y-1">
           <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
             Hardware &amp; Field Setup
@@ -356,7 +356,7 @@ export function AboutPage() {
       </section>
 
       {/* Footer Quick Links */}
-      <section className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
             Ready to inspect or sync valves?

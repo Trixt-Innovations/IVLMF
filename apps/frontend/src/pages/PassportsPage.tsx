@@ -512,7 +512,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                     ))}
                   </div>
                 ) : directoryValves.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="ivlmf-contain-card grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {directoryValves.map((v) => (
                       <button
                         key={v.valve_id}
@@ -807,7 +807,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
                   {inspectedPhysics && <PhysicsPlausibilityCard physics={inspectedPhysics} />}
 
                   {/* Detailed 5-Model AI Inference & RUL Telemetry Breakdown */}
-                  <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
+                  <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
                         <h3 className="text-sm font-semibold">
@@ -1076,7 +1076,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
 
               {/* Recommendation & Engineer Sign-Off Controls */}
               {latestRec && (
-                <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
+                <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <span className="text-sm font-semibold">
@@ -1164,7 +1164,7 @@ export function PassportsPage({ jetsonReachable }: { jetsonReachable: boolean })
               )}
 
               {/* Visit History Table (click a row to project that visit onto the 3D Digital Twin) */}
-              <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
+              <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
                 <div
                   tabIndex={0}
                   role="region"

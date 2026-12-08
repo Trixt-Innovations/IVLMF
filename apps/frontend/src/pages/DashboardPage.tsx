@@ -145,7 +145,7 @@ export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: b
 
       {/* Primary Workflow Cards: Create New Passport & Add Test to Existing Record */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
+        <div className="ivlmf-contain-card rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
           <div className="space-y-1.5">
             <h2 className="text-base font-semibold">Create New Passport</h2>
             <p className="text-xs text-zinc-500">
@@ -162,7 +162,7 @@ export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: b
           </div>
         </div>
 
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
+        <div className="ivlmf-contain-card rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 flex flex-col justify-between gap-5">
           <div className="space-y-1.5">
             <h2 className="text-base font-semibold">Add Test to Existing Record</h2>
             <p className="text-xs text-zinc-500">
@@ -189,7 +189,7 @@ export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: b
 
       {/* Metrics (Jetson link status lives in the sidebar, no duplicate card here) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
+        <div className="ivlmf-contain-card rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
           <span className="text-xs font-medium text-zinc-500">Cached Valve Passports</span>
           {loadingStorage ? (
             <div className="h-9 w-16 rounded-lg bg-zinc-200/80 dark:bg-zinc-800 animate-pulse" />
@@ -199,7 +199,7 @@ export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: b
           <p className="text-xs text-zinc-500">Stored locally on tablet</p>
         </div>
 
-        <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
+        <div className="ivlmf-contain-card rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-4">
           <span className="text-xs font-medium text-zinc-500">Pending Cloud Sync</span>
           <div className="grid grid-cols-3 gap-3 pt-0.5">
             <div>
@@ -234,7 +234,7 @@ export function DashboardPage({ jetsonReachable = false }: { jetsonReachable?: b
 
 
       {/* Quick Passport Lookup */}
-      <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
+      <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5">
         <h2 className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Passport Lookup</h2>
 
         <form onSubmit={(e) => void handleQuickLookup(e)} className="flex flex-wrap gap-3">

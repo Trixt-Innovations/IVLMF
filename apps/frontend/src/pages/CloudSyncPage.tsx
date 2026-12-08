@@ -466,7 +466,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
       {previewOpen && (
         <div
           id={previewPanelId}
-          className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5"
+          className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm p-6 space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -651,7 +651,7 @@ export function CloudSyncPage({ jetsonReachable }: { jetsonReachable: boolean })
       )}
 
       {/* Collapsible Dropdown Table: Sync History */}
-      <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm overflow-hidden">
+      <div className="ivlmf-deferred-section rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm overflow-hidden">
         <button
           type="button"
           aria-expanded={historyOpen}
